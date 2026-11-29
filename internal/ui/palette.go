@@ -192,6 +192,8 @@ func applyTheme(name string) {
 	} else {
 		pageFillStyle = lipgloss.NewStyle()
 	}
+
+	resetMarkdownStyles(p)
 }
 
 func init() { applyTheme("screen") }

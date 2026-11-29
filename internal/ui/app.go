@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/MawCeron/justwrite/internal/editor"
+	"github.com/MawCeron/justwrite/internal/markdown"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/muesli/termenv"
@@ -115,6 +116,8 @@ type App struct {
 	cursorBlink bool // whether the page's own cursor is in its visible phase
 	blinkSeq    int
 
+	md *markdown.Highlighter // styles a Markdown document's page, cached between renders
+
 	title string // last title handed to the terminal
 }
 
@@ -164,7 +167,8 @@ func NewApp(path string) (App, error) {
 	// A sane size until the terminal reports its own.
 	return App{
 		ed: ed, name: name, goalInput: goalInput, findInput: findInput, cfg: cfg, st: st,
-		w: 80, h: 24,
+		md: &markdown.Highlighter{},
+		w:  80, h: 24,
 		mode: mode, confirm: conf,
 		cursorBlink: true, // visible from the first frame, not mid-blink
 	}, nil
@@ -384,7 +388,7 @@ func (a App) keyWrite(msg tea.KeyMsg) (App, tea.Cmd) {
 
 	// ── Input ──
 	case "enter":
-		a.ed.InsertRune('\n')
+		a.newline()
 	case "backspace":
 		a.ed.Backspace()
 	case "ctrl+w":
