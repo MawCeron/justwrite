@@ -13,8 +13,11 @@ and this project uses [Semantic Versioning](https://semver.org/).
   strikethrough, code (inline and fenced), links, block quotes and rules. The
   Markdown syntax is dimmed, never hidden, so the page still shows exactly
   what is in the file and nothing moves under the cursor. List markers are
-  drawn as bullets away from the cursor's line. Applies to `.md` (and the
-  other Markdown extensions) and to documents not saved yet.
+  drawn as bullets away from the cursor's line, and Enter on an item starts
+  the next one (Enter on an empty item ends the list). Heading levels are set
+  apart by colour and underline.
+  Applies to `.md` (and the other Markdown extensions) and to documents not
+  saved yet.
 
 ## [1.0.1] - 2026-11-02
 

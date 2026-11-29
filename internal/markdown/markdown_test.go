@@ -175,3 +175,20 @@ func TestHighlighterCaches(t *testing.T) {
 		t.Error("the cache shares memory with the caller's buffer")
 	}
 }
+
+func TestHeadingLevel(t *testing.T) {
+	for text, want := range map[string]int{
+		"# Title":      1,
+		"### Title":    3,
+		"###### Title": 6,
+		"##":           2,
+		"Prose":        0,
+		"#hashtag":     0,
+	} {
+		for i, s := range Parse([]rune(text)) {
+			if s.Level() != want {
+				t.Errorf("%q: character %d is level %d, want %d", text, i, s.Level(), want)
+			}
+		}
+	}
+}

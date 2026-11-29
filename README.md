@@ -204,7 +204,9 @@ Markdown itself (`#`, `*`, backticks, brackets) is dimmed rather than removed.
 Every character stays on the page where it is in the file, so wrapping, the
 cursor and the selection behave exactly as they do in plain prose. The one
 substitution is a `-`, `*` or `+` list marker, drawn as `•` until the cursor
-reaches its line. Any other extension is plain text.
+reaches its line. Enter on a list item starts the next one, numbered or
+ticked as it should be, and Enter on an empty item ends the list. Heading levels step down from an underlined accent (`#`) to the accent (`##`) to bold (`###` and deeper).
+Any other extension is plain text.
 
 **Saving follows symlinks.** A document opened through a link is written to
 what the link points at, and the link stays.

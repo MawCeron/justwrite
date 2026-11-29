@@ -709,3 +709,16 @@ func TestVerticalMovesKeepTheCellColumn(t *testing.T) {
 		})
 	}
 }
+
+func TestDeleteRangeIsOneUndo(t *testing.T) {
+	e := New()
+	e.SetText("- milk\n- ")
+	e.DeleteRange(7, 9)
+	if e.Text() != "- milk\n" || e.Cursor() != 7 {
+		t.Fatalf("after delete: %q, cursor %d", e.Text(), e.Cursor())
+	}
+	e.Undo()
+	if e.Text() != "- milk\n- " {
+		t.Errorf("after undo: %q", e.Text())
+	}
+}

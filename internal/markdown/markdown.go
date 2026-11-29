@@ -37,6 +37,18 @@ const (
 	Bullet                    // a - * + list marker, which the page may draw as a bullet
 )
 
+// A heading's level, 1 to 6, is kept in the bits above the flags, on every
+// character of the heading line, so the page can set an h1 apart from an h3.
+const (
+	levelShift       = 11
+	levelMask  Style = 7 << levelShift
+)
+
+// Level is the heading level s belongs to, or 0 outside a heading.
+func (s Style) Level() int { return int(s&levelMask) >> levelShift }
+
+func withLevel(n int) Style { return Style(n) << levelShift }
+
 // Plain is ordinary prose.
 const Plain Style = 0
 
@@ -109,12 +121,17 @@ func parseLine(line []rune, out []Style, fence []rune) []rune {
 
 	if n := headingMarker(rest); n > 0 {
 		mark := indent + n
+		hashes := hashRun(rest)
 		fill(out[:mark], Syntax)
 		body := line[mark:]
 		// A closing run of #s is syntax too: "## Title ##".
 		bodyEnd := closingHashes(body)
 		fill(out[mark+bodyEnd:], Syntax)
 		inline(body[:bodyEnd], out[mark:mark+bodyEnd], Heading)
+		level := withLevel(hashes)
+		for i := range out {
+			out[i] |= level
+		}
 		return nil
 	}
 
@@ -374,10 +391,7 @@ func codeSpans(text []rune) map[int]codeSpan {
 // headingMarker reports the length of an ATX heading's opening "#… " (the
 // hashes and the space after them), or 0 if rest is not a heading.
 func headingMarker(rest []rune) int {
-	n := 0
-	for n < len(rest) && rest[n] == '#' {
-		n++
-	}
+	n := hashRun(rest)
 	if n == 0 || n > 6 {
 		return 0
 	}
@@ -388,6 +402,15 @@ func headingMarker(rest []rune) int {
 		return 0 // "#hashtag" is not a heading
 	}
 	return n + 1
+}
+
+// hashRun is how many #s rest starts with.
+func hashRun(rest []rune) int {
+	n := 0
+	for n < len(rest) && rest[n] == '#' {
+		n++
+	}
+	return n
 }
 
 // closingHashes reports where a heading's text ends, before any closing run

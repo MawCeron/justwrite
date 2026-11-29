@@ -388,7 +388,7 @@ func (a App) keyWrite(msg tea.KeyMsg) (App, tea.Cmd) {
 
 	// ── Input ──
 	case "enter":
-		a.ed.InsertRune('\n')
+		a.newline()
 	case "backspace":
 		a.ed.Backspace()
 	case "ctrl+w":

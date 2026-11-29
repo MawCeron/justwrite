@@ -41,6 +41,28 @@ func (a App) mdStyles() []markdown.Style {
 	return a.md.Styles(a.ed.Runes())
 }
 
+// newline is Enter. In a Markdown list it carries the list on: the new line
+// starts with the next item's marker, and Enter on an item with nothing in
+// it ends the list instead, taking the empty marker away. Anywhere else, or
+// with the cursor inside a marker, it is a plain newline.
+func (a App) newline() {
+	if _, _, sel := a.ed.Selection(); sel || !isMarkdown(a.ed.Path) {
+		a.ed.InsertRune('\n')
+		return
+	}
+	line := a.cursorLogicalLine()
+	buf, cur := a.ed.Runes(), a.ed.Cursor()
+	n, next := markdown.ListItem(buf[line.Start:line.End])
+	switch {
+	case n == 0 || cur < line.Start+n:
+		a.ed.InsertRune('\n')
+	case strings.TrimSpace(string(buf[line.Start+n:line.End])) == "":
+		a.ed.DeleteRange(line.Start, line.End)
+	default:
+		a.ed.InsertString("\n" + next)
+	}
+}
+
 // bulletGlyph is what a "-", "*" or "+" list marker is drawn as, away from
 // the cursor. It is one cell wide, like the character it stands in for, so
 // nothing on the page moves when the cursor arrives and the real character
@@ -65,8 +87,8 @@ func resetMarkdownStyles(p palette) {
 // mdStyle is how text carrying s is painted on the page. It starts from
 // textStyle so a theme's page background carries through.
 //
-// Colour is spent sparingly, as everywhere else in justwrite: headings take
-// the accent, code and links the secondary accent, and syntax recedes into
+// Colour is spent sparingly, as everywhere else in justwrite: the top two
+// heading levels take the accent, code and links the secondary accent, and syntax recedes into
 // the quiet colour. Everything else is weight and slant, which every theme —
 // mono included — can show without a colour to its name.
 func mdStyle(s markdown.Style) lipgloss.Style {
@@ -80,7 +102,15 @@ func mdStyle(s markdown.Style) lipgloss.Style {
 	case s&(markdown.Syntax|markdown.Rule) != 0:
 		st = st.Foreground(p.quiet)
 	case s&markdown.Heading != 0:
-		st = st.Foreground(p.accent).Bold(true)
+		// A terminal sets every character in the same size, so the levels
+		// step down by colour and decoration instead: an h1 is underlined
+		// in the accent, an h2 is the accent, and the rest are bold ink.
+		switch s.Level() {
+		case 1:
+			st = st.Foreground(p.accent).Underline(true)
+		case 2:
+			st = st.Foreground(p.accent)
+		}
 	case s&markdown.Code != 0:
 		st = st.Foreground(p.accentText)
 	case s&markdown.Link != 0:

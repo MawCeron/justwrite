@@ -753,3 +753,19 @@ func (e *Editor) ReadingTime() (minutes int, underOne bool) {
 	}
 	return (words + 199) / 200, false
 }
+
+// DeleteRange removes buf[start:end] as one undo step, leaving the cursor at
+// start.
+func (e *Editor) DeleteRange(start, end int) {
+	e.CommitPending()
+	e.anchor = noSel
+	start, end = max(start, 0), min(end, len(e.buf))
+	if start >= end {
+		return
+	}
+	gone := string(e.buf[start:end])
+	e.buf = slices.Delete(e.buf, start, end)
+	e.cursor = start
+	e.Modified = true
+	e.push(editOp{at: start, text: gone})
+}

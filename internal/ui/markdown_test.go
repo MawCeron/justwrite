@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
@@ -126,5 +127,52 @@ func TestPlainProseRendersAsBefore(t *testing.T) {
 		if md[i] != txt[i] {
 			t.Fatalf("row %d differs:\n md %q\ntxt %q", i, md[i], txt[i])
 		}
+	}
+}
+
+func TestEnterContinuesAList(t *testing.T) {
+	enter := tea.KeyMsg{Type: tea.KeyEnter}
+	for _, c := range []struct {
+		name, path, text string
+		cursor           int // -1 for the end
+		want             string
+	}{
+		{"bullet", "a.md", "- milk", -1, "- milk\n- "},
+		{"numbered", "a.md", "1. milk", -1, "1. milk\n2. "},
+		{"task", "a.md", "- [x] milk", -1, "- [x] milk\n- [ ] "},
+		{"split an item", "a.md", "- milk eggs", len("- milk"), "- milk\n-  eggs"},
+		{"empty item ends the list", "a.md", "- milk\n- ", -1, "- milk\n"},
+		{"cursor in the marker", "a.md", "- milk", 1, "-\n milk"},
+		{"prose", "a.md", "milk", -1, "milk\n"},
+		{"not markdown", "a.txt", "- milk", -1, "- milk\n"},
+	} {
+		a := testApp(t)
+		a.ed.Path = c.path
+		a.ed.SetText(c.text)
+		if c.cursor < 0 {
+			a.ed.SetCursor(a.ed.Len())
+		} else {
+			a.ed.SetCursor(c.cursor)
+		}
+		a, _ = press(a, enter)
+		if got := a.ed.Text(); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestEnterTwiceLeavesTheList(t *testing.T) {
+	a := testApp(t)
+	a.ed.Path = "a.md"
+	a.ed.SetText("- milk")
+	a.ed.SetCursor(a.ed.Len())
+	enter := tea.KeyMsg{Type: tea.KeyEnter}
+	a, _ = press(a, enter)
+	a, _ = press(a, enter)
+	for _, r := range "Prose" {
+		a, _ = press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+	}
+	if got, want := a.ed.Text(), "- milk\nProse"; got != want {
+		t.Errorf("%q, want %q", got, want)
 	}
 }
