@@ -7,6 +7,15 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Markdown documents are styled as you write: headings, emphasis, strong,
+  strikethrough, code (inline and fenced), links, block quotes and rules. The
+  Markdown syntax is dimmed, never hidden, so the page still shows exactly
+  what is in the file and nothing moves under the cursor. List markers are
+  drawn as bullets away from the cursor's line. Applies to `.md` (and the
+  other Markdown extensions) and to documents not saved yet.
+
 ## [1.0.1] - 2026-11-02
 
 ### Fixed

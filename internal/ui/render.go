@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/MawCeron/justwrite/internal/editor"
+	"github.com/MawCeron/justwrite/internal/markdown"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -52,15 +53,32 @@ func (a App) page() []string {
 	cursorRow := a.ed.CursorVisualLine(vlines)
 	leftPad := max((a.w-width)/2, 0)
 
+	md := a.mdStyles()
+	curLine := a.cursorLogicalLine()
+
 	rows := make([]string, 0, height)
 	for i := a.ed.Scroll; i < a.ed.Scroll+height; i++ {
 		if i < 0 || i >= len(vlines) {
 			rows = append(rows, blankRow(a.w))
 			continue
 		}
-		rows = append(rows, padLine(a.renderLine(vlines[i], i == cursorRow), leftPad, a.w))
+		rows = append(rows, padLine(a.renderLine(vlines[i], i == cursorRow, md, curLine), leftPad, a.w))
 	}
 	return rows
+}
+
+// cursorLogicalLine is the span of the line, between newlines, that the
+// cursor is on — wrapped across however many rows it takes.
+func (a App) cursorLogicalLine() editor.VisualLine {
+	buf, cur := a.ed.Runes(), a.ed.Cursor()
+	start, end := cur, cur
+	for start > 0 && buf[start-1] != '\n' {
+		start--
+	}
+	for end < len(buf) && buf[end] != '\n' {
+		end++
+	}
+	return editor.VisualLine{Start: start, End: end}
 }
 
 // blankRow is one full-width row of nothing: the page background where a
@@ -92,7 +110,11 @@ func padLine(line string, leftPad, width int) string {
 // The cursor is only drawn on the row the cursor actually belongs to: where a
 // line wraps, one position is both the end of a row and the start of the next,
 // and drawing it on both puts two cursors on screen.
-func (a App) renderLine(vl editor.VisualLine, isCursorRow bool) string {
+//
+// md, when not nil, is the Markdown style of every rune of the document. A
+// list marker is drawn as a bullet except on the line the cursor is on
+// (curLine), where it shows as the character it really is.
+func (a App) renderLine(vl editor.VisualLine, isCursorRow bool, md []markdown.Style, curLine editor.VisualLine) string {
 	buf := a.ed.Runes()
 	selStart, selEnd, hasSel := a.ed.Selection()
 	cursor := -1
@@ -105,27 +127,34 @@ func (a App) renderLine(vl editor.VisualLine, isCursorRow bool) string {
 		selected
 		atCursor
 	)
-	styleFor := func(class int) func(...string) string {
+	// The cursor and the selection paint over Markdown styling: they mark
+	// where you are and what you have, and that matters more than how the
+	// text under them is set.
+	styleFor := func(class int, mds markdown.Style) func(...string) string {
 		switch class {
 		case atCursor:
 			if !a.cursorBlink {
-				return textStyle.Render
+				return mdStyle(mds).Render
 			}
 			return cursorStyle.Render
 		case selected:
 			return selectStyle.Render
 		default:
-			return textStyle.Render
+			if mds == markdown.Plain {
+				return textStyle.Render
+			}
+			return mdStyle(mds).Render
 		}
 	}
 
 	var out strings.Builder
 	var run strings.Builder
 	runClass := plain
+	runMd := markdown.Plain
 
 	flush := func() {
 		if run.Len() > 0 {
-			out.WriteString(styleFor(runClass)(run.String()))
+			out.WriteString(styleFor(runClass, runMd)(run.String()))
 			run.Reset()
 		}
 	}
@@ -153,9 +182,17 @@ func (a App) renderLine(vl editor.VisualLine, isCursorRow bool) string {
 			class = selected
 		}
 
-		if class != runClass {
+		mds := markdown.Plain
+		if md != nil && i < vl.End {
+			mds = md[i]
+			if mds&markdown.Bullet != 0 && (i < curLine.Start || i > curLine.End) {
+				text = bulletGlyph
+			}
+		}
+
+		if class != runClass || mds != runMd {
 			flush()
-			runClass = class
+			runClass, runMd = class, mds
 		}
 		run.WriteString(text)
 	}
