@@ -509,6 +509,25 @@ func TestLoadReportsRealErrors(t *testing.T) {
 	}
 }
 
+// A file over the cap is refused from its size alone, before anything is
+// read: the file here is sparse, so reading it would allocate the whole cap.
+func TestLoadRefusesAnOversizedFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "enorme.txt")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(maxFileSize + 1); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+
+	e := New()
+	if err := e.Load(path); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("Load = %v, want ErrTooLarge", err)
+	}
+}
+
 func TestIsBinary(t *testing.T) {
 	dir := t.TempDir()
 	for _, c := range []struct {

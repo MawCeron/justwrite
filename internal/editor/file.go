@@ -34,8 +34,16 @@ var ErrNotUTF8 = errors.New("the file is not valid UTF-8, so opening it would co
 // a FIFO blocks until something writes to it, and /dev/zero never ends.
 var ErrNotRegular = errors.New("not a regular file")
 
+// maxFileSize is the most Load or the swap read will take in. The buffer holds
+// runes, so this costs up to four times as much in memory.
+// ponytail: fixed cap, make it configurable if someone edits bigger texts.
+const maxFileSize = 16 << 20
+
+// ErrTooLarge means the file is over maxFileSize.
+var ErrTooLarge = errors.New("the file is larger than " + strconv.Itoa(maxFileSize>>20) + " MiB")
+
 // readText reads path as text, refusing anything that is not a regular file
-// of valid UTF-8. The type is checked before the open,
+// of valid UTF-8 within maxFileSize. The type is checked before the open,
 // since opening a FIFO is what blocks.
 func readText(path string) ([]byte, error) {
 	info, err := os.Stat(path) // follows symlinks, so a link to a file is fine
@@ -45,15 +53,21 @@ func readText(path string) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, ErrNotRegular
 	}
+	if info.Size() > maxFileSize {
+		return nil, ErrTooLarge
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	b, err := io.ReadAll(f)
+	// The size can grow between the Stat and the read; the limit still holds.
+	b, err := io.ReadAll(io.LimitReader(f, maxFileSize+1))
 	switch {
 	case err != nil:
 		return nil, err
+	case len(b) > maxFileSize:
+		return nil, ErrTooLarge
 	case !utf8.Valid(b):
 		return nil, ErrNotUTF8
 	}
