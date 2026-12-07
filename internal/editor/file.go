@@ -247,10 +247,15 @@ func syncDir(dir string) {
 // SaveAs names the document and saves it. The name only sticks if the write
 // succeeded, so a failed save leaves the document exactly as it was.
 //
-// This skips the ErrExternalChange check: naming a document is a deliberate
-// choice already confirmed at the dialog (overwriting an existing file there
-// asks first), not the silent ctrl+s Save guards against.
+// Naming a different file skips the ErrExternalChange check: that is a
+// deliberate choice already confirmed at the dialog (overwriting an existing
+// file there asks first). Naming the file that is already open is just a save
+// though, so it goes through Save and its check: accepting the prefilled name
+// in the dialog must not write over a change made on disk.
 func (e *Editor) SaveAs(path string) error {
+	if e.Path != "" && sameFile(path, e.Path) {
+		return e.Save()
+	}
 	previous := e.Path
 	e.Path = path
 	if err := e.writeFile(); err != nil {
@@ -263,6 +268,20 @@ func (e *Editor) SaveAs(path string) error {
 		os.Remove(swapFor(previous))
 	}
 	return nil
+}
+
+// sameFile reports whether a and b name the same file: the same inode when
+// both exist (so a link or another spelling of the path counts), the same
+// absolute path otherwise.
+func sameFile(a, b string) bool {
+	ia, errA := os.Stat(a)
+	ib, errB := os.Stat(b)
+	if errA == nil && errB == nil {
+		return os.SameFile(ia, ib)
+	}
+	absA, errA := filepath.Abs(a)
+	absB, errB := filepath.Abs(b)
+	return errA == nil && errB == nil && absA == absB
 }
 
 // ─── Autosave ────────────────────────────────────────────────────────────────

@@ -314,6 +314,36 @@ func TestAFailedSaveLeavesTheOriginalAlone(t *testing.T) {
 	}
 }
 
+// SaveAs onto the file that is already open is a save, with Save's check for
+// an external change; only a different file skips it.
+func TestSaveAsOntoTheOpenFileChecksForAnExternalChange(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nota.md")
+	if err := os.WriteFile(path, []byte("original"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e := New()
+	if err := e.Load(path); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	future := time.Now().Add(time.Hour)
+	if err := os.WriteFile(path, []byte("changed elsewhere"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, future, future); err != nil {
+		t.Fatal(err)
+	}
+	e.InsertString(" editado")
+
+	// Another spelling of the same path is still the same file.
+	other := filepath.Join(filepath.Dir(path), ".", "nota.md")
+	if err := e.SaveAs(other); !errors.Is(err, ErrExternalChange) {
+		t.Fatalf("SaveAs onto the open file = %v, want ErrExternalChange", err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "changed elsewhere" {
+		t.Errorf("file = %q, want the external change left alone", b)
+	}
+}
+
 func TestSaveAsKeepsTheOldNameWhenItFails(t *testing.T) {
 	e := New()
 	e.SetText("texto")
