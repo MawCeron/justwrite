@@ -5,9 +5,11 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -117,7 +119,10 @@ func (e *Editor) writeFile() error {
 	// from it.
 	e.CommitPending()
 
-	if err := atomicWrite(e.Path, e.crlfText(), e.modeFor(e.Path)); err != nil {
+	// An existing file keeps its exact mode. A new one is created 0666 and
+	// left to the umask, the way any other program would create it.
+	perm, exists := fileMode(e.Path)
+	if err := atomicWrite(e.Path, e.crlfText(), perm, exists); err != nil {
 		return err
 	}
 	e.saved = e.currentSeq()
@@ -127,13 +132,13 @@ func (e *Editor) writeFile() error {
 	return nil
 }
 
-// modeFor is path's current permission bits, or a sane default for a path
-// that does not exist yet.
-func (e *Editor) modeFor(path string) os.FileMode {
+// fileMode is path's current permission bits, or 0666 (for the umask to trim)
+// when there is nothing at path yet.
+func fileMode(path string) (perm os.FileMode, exists bool) {
 	if info, err := os.Stat(path); err == nil {
-		return info.Mode().Perm()
+		return info.Mode().Perm(), true
 	}
-	return 0o644
+	return 0o666, false
 }
 
 // crlfText is the buffer's text, restored to CRLF first if that is what the
@@ -149,12 +154,16 @@ func (e *Editor) crlfText() string {
 // atomicWrite writes text to path through a temp file in the same directory,
 // synced before the rename that puts it in place — an interrupted or failed
 // write can never leave a half-written file where the finished one was.
-func atomicWrite(path, text string, mode os.FileMode) error {
+//
+// The temp is created with perm, so the umask applies to it. exact sets perm
+// as is afterwards instead, for a mode that has to survive the umask: an
+// existing file's own, or a swap's 0600.
+func atomicWrite(path, text string, perm os.FileMode, exact bool) error {
 	// Rename replaces whatever is at path, so a symlink would be swapped for a
 	// regular file; write through to what it points at instead.
 	path = followLinks(path)
 	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
+	tmp, err := createTemp(dir, filepath.Base(path), perm)
 	if err != nil {
 		return err
 	}
@@ -164,10 +173,12 @@ func atomicWrite(path, text string, mode os.FileMode) error {
 		os.Remove(tmpPath)
 		return err
 	}
-	if err := tmp.Chmod(mode); err != nil {
-		tmp.Close()
-		os.Remove(tmpPath)
-		return err
+	if exact {
+		if err := tmp.Chmod(perm); err != nil {
+			tmp.Close()
+			os.Remove(tmpPath)
+			return err
+		}
 	}
 	if err := tmp.Sync(); err != nil {
 		tmp.Close()
@@ -184,6 +195,20 @@ func atomicWrite(path, text string, mode os.FileMode) error {
 	}
 	syncDir(dir)
 	return nil
+}
+
+// createTemp is os.CreateTemp with a mode of the caller's choosing:
+// os.CreateTemp always creates 0600, which a later Chmod could only replace
+// with a mode the umask never saw.
+func createTemp(dir, base string, perm os.FileMode) (*os.File, error) {
+	for range 100 {
+		name := filepath.Join(dir, base+"."+strconv.FormatUint(rand.Uint64(), 36)+".tmp")
+		f, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, perm)
+		if !errors.Is(err, fs.ErrExist) {
+			return f, err
+		}
+	}
+	return nil, &fs.PathError{Op: "createtemp", Path: filepath.Join(dir, base+".*.tmp"), Err: fs.ErrExist}
 }
 
 // followLinks is the file path ends up at once any symlinks are followed,
@@ -265,7 +290,9 @@ func (e *Editor) WriteSwap() error {
 	if sp == "" {
 		return nil
 	}
-	return atomicWrite(sp, e.crlfText(), e.modeFor(e.Path))
+	// Private whatever the umask or the document's own mode: it is an
+	// unsaved draft, and it sits in a directory others may be able to read.
+	return atomicWrite(sp, e.crlfText(), 0o600, true)
 }
 
 // RemoveSwap deletes the swap file, once it is no longer needed: a clean

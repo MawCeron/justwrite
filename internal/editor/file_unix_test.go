@@ -1,0 +1,50 @@
+//go:build unix
+
+package editor
+
+import (
+	"os"
+	"path/filepath"
+	"syscall"
+	"testing"
+)
+
+// New documents get what any other program would create under the user's
+// umask; swaps hold unsaved drafts and are private whatever the umask says.
+func TestNewFilesAndSwapsHonourTheUmask(t *testing.T) {
+	for _, c := range []struct {
+		umask    int
+		doc      os.FileMode
+		swapMode os.FileMode
+	}{
+		{0o077, 0o600, 0o600},
+		{0o022, 0o644, 0o600},
+	} {
+		old := syscall.Umask(c.umask)
+		path := filepath.Join(t.TempDir(), "nuevo.md")
+		e := New()
+		e.SetText("borrador")
+		e.Path = path
+		if err := e.WriteSwap(); err != nil {
+			t.Fatalf("WriteSwap: %v", err)
+		}
+		swap, err := os.Stat(e.swapPath())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := e.Save(); err != nil {
+			t.Fatalf("Save: %v", err)
+		}
+		doc, err := os.Stat(path)
+		syscall.Umask(old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := doc.Mode().Perm(); got != c.doc {
+			t.Errorf("umask %03o: new document is %03o, want %03o", c.umask, got, c.doc)
+		}
+		if got := swap.Mode().Perm(); got != c.swapMode {
+			t.Errorf("umask %03o: swap is %03o, want %03o", c.umask, got, c.swapMode)
+		}
+	}
+}
