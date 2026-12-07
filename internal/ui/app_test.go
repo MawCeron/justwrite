@@ -995,7 +995,7 @@ func TestAutosaveTickWritesSwapWhenModified(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewApp: %v", err)
 	}
-	swap := filepath.Join(filepath.Dir(path), ".draft.md.swp")
+	swap := filepath.Join(filepath.Dir(path), ".draft.md.jw.swp")
 
 	m, _ := a.Update(autosaveTick{})
 	a = m.(App)
@@ -1029,7 +1029,7 @@ func TestOpeningADocumentWithANewerSwapOffersRecovery(t *testing.T) {
 		if err := os.WriteFile(path, []byte("en disco"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		swap = filepath.Join(dir, ".draft.md.swp")
+		swap = filepath.Join(dir, ".draft.md.jw.swp")
 		if err := os.WriteFile(swap, []byte("autosalvado"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -1092,7 +1092,7 @@ func TestSavingRemovesTheSwap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewApp: %v", err)
 	}
-	swap := filepath.Join(filepath.Dir(path), ".draft.md.swp")
+	swap := filepath.Join(filepath.Dir(path), ".draft.md.jw.swp")
 
 	a = typeRunes(a, " mundo")
 	if err := a.ed.WriteSwap(); err != nil {
@@ -1120,7 +1120,7 @@ func TestQuittingRemovesTheSwap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewApp: %v", err)
 	}
-	swap := filepath.Join(filepath.Dir(path), ".draft.md.swp")
+	swap := filepath.Join(filepath.Dir(path), ".draft.md.jw.swp")
 
 	a = typeRunes(a, " mundo")
 	if err := a.ed.WriteSwap(); err != nil {
@@ -1166,7 +1166,7 @@ func TestSwitchingDocumentsKeepsTheOldSwap(t *testing.T) {
 	if err := a.ed.WriteSwap(); err != nil {
 		t.Fatal(err)
 	}
-	swap := filepath.Join(dir, ".first.md.swp")
+	swap := filepath.Join(dir, ".first.md.jw.swp")
 
 	a.mode = ModeOpen
 	a.exp.refresh(dir, "second.md")
@@ -1276,7 +1276,7 @@ func TestConflictReloadRemovesTheSwap(t *testing.T) {
 
 	a, _ = press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
 
-	swap := filepath.Join(filepath.Dir(path), ".nota.md.swp")
+	swap := filepath.Join(filepath.Dir(path), ".nota.md.jw.swp")
 	if _, err := os.Stat(swap); err == nil {
 		t.Error("the discarded edits' swap is still on disk")
 	}

@@ -576,7 +576,7 @@ func TestWriteSwapCreatesADotfileBesideTheDocument(t *testing.T) {
 		t.Fatalf("WriteSwap: %v", err)
 	}
 
-	swap := filepath.Join(filepath.Dir(path), ".nota.md.swp")
+	swap := filepath.Join(filepath.Dir(path), ".nota.md.jw.swp")
 	b, err := os.ReadFile(swap)
 	if err != nil {
 		t.Fatalf("swap file: %v", err)
@@ -604,6 +604,37 @@ func TestWriteSwapIsANoOpWithoutAPath(t *testing.T) {
 	}
 }
 
+// Vim keeps its own swap at .name.swp beside the file. justwrite must neither
+// offer it as recovered text nor delete it on save or on its way out.
+func TestVimsSwapIsLeftAlone(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "nota.md")
+	if err := os.WriteFile(path, []byte("uno"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	vim := filepath.Join(dir, ".nota.md.swp")
+	if err := os.WriteFile(vim, []byte("b0VIM 9.1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	touchLater(t, vim) // newer than the document, as a live Vim swap is
+
+	e := New()
+	if err := e.Load(path); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if _, ok := e.PendingSwap(); ok {
+		t.Error("PendingSwap offered Vim's swap")
+	}
+	e.InsertString(" dos")
+	if err := e.Save(); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	e.RemoveSwap()
+	if _, err := os.Stat(vim); err != nil {
+		t.Errorf("Vim's swap is gone: %v", err)
+	}
+}
+
 func TestRemoveSwapDeletesIt(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nota.md")
 	e := New()
@@ -616,7 +647,7 @@ func TestRemoveSwapDeletesIt(t *testing.T) {
 	if err := e.RemoveSwap(); err != nil {
 		t.Fatalf("RemoveSwap: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(filepath.Dir(path), ".nota.md.swp")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(filepath.Dir(path), ".nota.md.jw.swp")); !errors.Is(err, os.ErrNotExist) {
 		t.Error("the swap file is still there")
 	}
 
@@ -648,7 +679,7 @@ func TestPendingSwap(t *testing.T) {
 		if err := e.WriteSwap(); err != nil {
 			t.Fatal(err)
 		}
-		touchLater(t, filepath.Join(filepath.Dir(path), ".nota.md.swp"))
+		touchLater(t, filepath.Join(filepath.Dir(path), ".nota.md.jw.swp"))
 
 		content, ok := e.PendingSwap()
 		if !ok || content != "autosalvado, más nuevo" {
@@ -814,7 +845,7 @@ func TestSaveAsRemovesTheOldNamesSwap(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := os.Stat(filepath.Join(dir, ".viejo.md.swp")); err == nil {
+	if _, err := os.Stat(filepath.Join(dir, ".viejo.md.jw.swp")); err == nil {
 		t.Error("the old name's swap survived Save As")
 	}
 }
@@ -836,7 +867,7 @@ func TestFailedSaveAsKeepsTheOldSwap(t *testing.T) {
 		t.Fatal("expected the save into a missing directory to fail")
 	}
 
-	if _, err := os.Stat(filepath.Join(dir, ".viejo.md.swp")); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, ".viejo.md.jw.swp")); err != nil {
 		t.Errorf("the swap of the document still in place is gone: %v", err)
 	}
 }

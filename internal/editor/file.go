@@ -340,12 +340,13 @@ func sameFile(a, b string) bool {
 // "beside" for it to live.
 func (e *Editor) swapPath() string { return swapFor(e.Path) }
 
-// swapFor is the swap file for the document at path.
+// swapFor is the swap file for the document at path. Not Vim's .name.swp:
+// that one would be offered as recovered text and deleted on every save.
 func swapFor(path string) string {
 	if path == "" {
 		return ""
 	}
-	return filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".swp")
+	return filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".jw.swp")
 }
 
 // WriteSwap writes the buffer's current content to the swap file, the same
