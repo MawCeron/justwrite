@@ -1158,6 +1158,26 @@ func TestDOnAYesNoQuestionDoesNothing(t *testing.T) {
 	}
 }
 
+// An unnamed document autosaves too, into justwrite's config directory.
+func TestAutosaveCoversAnUnnamedDocument(t *testing.T) {
+	a := testApp(t)
+	a = typeRunes(a, "sin nombre")
+	m, _ := a.Update(autosaveTick{})
+	a = m.(App)
+
+	dir, err := appFile("unnamed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	swaps, _ := filepath.Glob(filepath.Join(dir, "*.jw.swp"))
+	if len(swaps) != 1 {
+		t.Fatalf("unnamed swaps = %v, want one", swaps)
+	}
+	if b, _ := os.ReadFile(swaps[0]); !strings.HasSuffix(string(b), "\nsin nombre") {
+		t.Errorf("unnamed swap = %q, want the typed text", b)
+	}
+}
+
 // A save has nothing left to recover from, so it clears the swap it leaves
 // behind while editing.
 func TestSavingRemovesTheSwap(t *testing.T) {

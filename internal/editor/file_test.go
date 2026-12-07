@@ -741,6 +741,35 @@ func TestASwapSetAsideSurvivesUntilItIsRecoveredAndSaved(t *testing.T) {
 	}
 }
 
+// An unnamed document autosaves into UnnamedSwapDir, and naming it moves the
+// text to the named file and leaves nothing behind there.
+func TestAnUnnamedDocumentAutosavesUntilItIsNamed(t *testing.T) {
+	swaps := filepath.Join(t.TempDir(), "unnamed")
+	e := New()
+	e.UnnamedSwapDir = swaps
+	e.SetText("sin nombre todavía")
+	if err := e.WriteSwap(); err != nil {
+		t.Fatalf("WriteSwap: %v", err)
+	}
+	b, err := os.ReadFile(e.swapPath())
+	if err != nil {
+		t.Fatalf("the unnamed swap: %v", err)
+	}
+	if body, ok := decodeSwap(b); !ok || body != "sin nombre todavía" {
+		t.Errorf("unnamed swap = %q, want the text behind a valid header", b)
+	}
+	if filepath.Dir(e.swapPath()) != swaps {
+		t.Errorf("swap at %s, want it in %s", e.swapPath(), swaps)
+	}
+
+	if err := e.SaveAs(filepath.Join(t.TempDir(), "nombrado.md")); err != nil {
+		t.Fatalf("SaveAs: %v", err)
+	}
+	if left, _ := os.ReadDir(swaps); len(left) != 0 {
+		t.Errorf("%d files left in the unnamed swap directory after naming", len(left))
+	}
+}
+
 func TestRemoveSwapDeletesIt(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nota.md")
 	e := New()

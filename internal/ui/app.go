@@ -127,6 +127,9 @@ type App struct {
 
 func NewApp(path string) (App, error) {
 	ed := editor.New()
+	if dir, err := appFile("unnamed"); err == nil {
+		ed.UnnamedSwapDir = dir
+	}
 	st := loadState()
 	mode := ModeWrite
 	var conf confirmation
@@ -228,8 +231,8 @@ func (a App) update(msg tea.Msg) (App, tea.Cmd) {
 		a.exp.markBinary(msg)
 
 	case autosaveTick:
-		if a.ed.Path != "" && a.ed.Modified {
-			a.ed.WriteSwap()
+		if a.ed.Modified {
+			a.ed.WriteSwap() // an unnamed document's goes to the config directory
 		}
 		return a, tea.Tick(autosaveInterval, func(time.Time) tea.Msg { return msg })
 
@@ -303,6 +306,7 @@ func (a App) keyWrite(msg tea.KeyMsg) (App, tea.Cmd) {
 	case "ctrl+n":
 		return a.confirmed("discard changes?", func(a *App) tea.Cmd {
 			a.recordState()
+			a.ed.RemoveSwap() // discarded on purpose, nothing to recover
 			a.ed.NewDocument()
 			return nil
 		})

@@ -68,6 +68,11 @@ type Editor struct {
 	// recovered; RemoveSwap clears it along with the live one.
 	offeredSwap, recoveredSwap string
 
+	// UnnamedSwapDir is where an unnamed document autosaves, having no
+	// directory of its own to sit beside. "" turns that autosave off.
+	UnnamedSwapDir string
+	sessionSwap    string // this editor's file name in UnnamedSwapDir, once chosen
+
 	clipboard string
 
 	// wrapped is VisualLines' last answer, valid for exactly the text in

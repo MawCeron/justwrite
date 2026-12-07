@@ -310,16 +310,16 @@ func (e *Editor) SaveAs(path string) error {
 	if e.Path != "" && sameFile(path, e.Path) {
 		return e.Save()
 	}
-	previous := e.Path
+	previous, previousSwap := e.Path, e.swapPath()
 	e.Path = path
 	if err := e.writeFile(); err != nil {
 		e.Path = previous
 		return err
 	}
-	// The old name's autosaved copy is of text that now lives under the new
-	// one; left behind, opening the old file would offer to recover it.
-	if previous != "" && swapFor(previous) != swapFor(path) {
-		removeSwapAt(swapFor(previous))
+	// The old name's autosaved copy, or the unnamed one's, is of text that now
+	// lives under the new name; left behind, it would be offered for recovery.
+	if previousSwap != e.swapPath() {
+		removeSwapAt(previousSwap)
 	}
 	return nil
 }
@@ -344,7 +344,19 @@ func sameFile(a, b string) bool {
 // so it stays out of the open dialog's listing by default the same way any
 // other hidden file does. Empty for an unnamed document — there is no
 // "beside" for it to live.
-func (e *Editor) swapPath() string { return swapFor(e.Path) }
+//
+// An unnamed document's swap is in UnnamedSwapDir instead, named for this
+// process and editor so another justwrite running at the same time never
+// takes it for its own or for a crashed session's.
+func (e *Editor) swapPath() string {
+	if e.Path != "" || e.UnnamedSwapDir == "" {
+		return swapFor(e.Path)
+	}
+	if e.sessionSwap == "" {
+		e.sessionSwap = strconv.Itoa(os.Getpid()) + "-" + strconv.FormatInt(time.Now().UnixNano(), 10) + ".jw.swp"
+	}
+	return filepath.Join(e.UnnamedSwapDir, e.sessionSwap)
+}
 
 // swapFor is the swap file for the document at path. Not Vim's .name.swp:
 // that one would be offered as recovered text and deleted on every save.
@@ -363,6 +375,11 @@ func (e *Editor) WriteSwap() error {
 	sp := e.swapPath()
 	if sp == "" {
 		return nil
+	}
+	if e.Path == "" {
+		if err := os.MkdirAll(e.UnnamedSwapDir, 0o700); err != nil {
+			return err
+		}
 	}
 	// Private whatever the umask or the document's own mode: it is an
 	// unsaved draft, and it sits in a directory others may be able to read.
