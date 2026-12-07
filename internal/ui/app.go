@@ -497,6 +497,12 @@ func (a *App) recordState() {
 
 func (a *App) saveTo(path string) tea.Cmd {
 	if err := a.ed.SaveAs(path); err != nil {
+		if errors.Is(err, editor.ErrExternalChange) {
+			// Save-as onto the open file is a save, and it hit the same
+			// conflict ctrl+s would: ask again rather than write through.
+			a.mode = ModeConflict
+			return nil
+		}
 		return a.failed(err)
 	}
 	a.mode = ModeWrite

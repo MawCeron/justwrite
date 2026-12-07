@@ -469,6 +469,32 @@ func TestConflictOverwriteKeepsLocalEdits(t *testing.T) {
 	}
 }
 
+// Choosing save-as from the conflict panel and accepting the prefilled name
+// is a save onto the same file, so it must hit the conflict again instead of
+// writing over the external change.
+func TestConflictSaveAsOntoTheSameFileKeepsTheExternalChange(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nota.md")
+	if err := os.WriteFile(path, []byte("original"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := touchExternally(t, testApp(t), path, "changed elsewhere")
+	a = typeRunes(a, " editado")
+	a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlS})
+
+	a, _ = press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	if a.mode != ModeSaveAs {
+		t.Fatalf("mode = %v, want ModeSaveAs", a.mode)
+	}
+	a, _ = press(a, tea.KeyMsg{Type: tea.KeyEnter})
+
+	if a.mode != ModeConflict {
+		t.Errorf("mode = %v, want ModeConflict", a.mode)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "changed elsewhere" {
+		t.Errorf("file = %q, want the external change left alone", b)
+	}
+}
+
 func TestConflictSaveAsOpensTheDialog(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nota.md")
 	if err := os.WriteFile(path, []byte("original"), 0o644); err != nil {
