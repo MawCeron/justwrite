@@ -315,7 +315,7 @@ func (e *Editor) SaveAs(path string) error {
 	// The old name's autosaved copy is of text that now lives under the new
 	// one; left behind, opening the old file would offer to recover it.
 	if previous != "" && swapFor(previous) != swapFor(path) {
-		os.Remove(swapFor(previous))
+		removeSwapAt(swapFor(previous))
 	}
 	return nil
 }
@@ -397,14 +397,36 @@ func decodeSwap(b []byte) (string, bool) {
 // save or a clean quit. A missing swap, or an unnamed document with no swap
 // to have, is not an error.
 func (e *Editor) RemoveSwap() error {
-	sp := e.swapPath()
-	if sp == "" {
+	return removeSwapAt(e.swapPath())
+}
+
+// removeSwapAt deletes the swap at sp, but only one justwrite wrote: whatever
+// else sits at that name is someone else's, and may be the only copy of it.
+func removeSwapAt(sp string) error {
+	if sp == "" || !isOwnSwap(sp) {
 		return nil
 	}
 	if err := os.Remove(sp); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return nil
+}
+
+// isOwnSwap reports whether sp is a regular file that starts with swapMagic.
+// Lstat, so a FIFO is never opened and a link is never followed.
+func isOwnSwap(sp string) bool {
+	info, err := os.Lstat(sp)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	f, err := os.Open(sp)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	head := make([]byte, len(swapMagic))
+	_, err = io.ReadFull(f, head)
+	return err == nil && string(head) == swapMagic
 }
 
 // PendingSwap reports the swap's content, if one exists beside Path and is
@@ -422,7 +444,7 @@ func (e *Editor) PendingSwap() (content string, ok bool) {
 		return "", false
 	}
 	if docInfo, err := os.Stat(e.Path); err == nil && !swapInfo.ModTime().After(docInfo.ModTime()) {
-		os.Remove(sp)
+		removeSwapAt(sp)
 		return "", false
 	}
 	b, err := readText(sp)

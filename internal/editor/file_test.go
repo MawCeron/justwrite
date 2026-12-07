@@ -659,6 +659,39 @@ func TestPendingSwapRefusesAnythingItDidNotWrite(t *testing.T) {
 	}
 }
 
+// A file at the swap's name that justwrite did not write survives every path
+// that removes a swap: a save, RemoveSwap, and the stale-swap cleanup.
+func TestAForeignFileAtTheSwapsNameIsNeverDeleted(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "nota.md")
+	if err := os.WriteFile(path, []byte("uno"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	foreign := swapFor(path)
+	if err := os.WriteFile(foreign, []byte("no es mio"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour) // older than the document: "stale"
+	if err := os.Chtimes(foreign, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	e := New()
+	if err := e.Load(path); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	e.PendingSwap()
+	e.InsertString(" dos")
+	if err := e.Save(); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	e.RemoveSwap()
+
+	if b, err := os.ReadFile(foreign); err != nil || string(b) != "no es mio" {
+		t.Errorf("foreign file = %q, %v; want it untouched", b, err)
+	}
+}
+
 func TestRemoveSwapDeletesIt(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nota.md")
 	e := New()
