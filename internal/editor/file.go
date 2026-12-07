@@ -421,6 +421,14 @@ func (e *Editor) SetSwapAside() error {
 	return os.Rename(sp, sp+"."+strconv.FormatInt(time.Now().UnixNano(), 10))
 }
 
+// DiscardSwap deletes the offered swap: the explicit "discard" answer, and
+// the only way a swap with something to recover is ever deleted.
+func (e *Editor) DiscardSwap() error {
+	sp := e.offeredSwap
+	e.offeredSwap = ""
+	return removeSwapAt(sp)
+}
+
 // asideSwaps is every swap SetSwapAside left for the document at path, newest
 // first: the live swap's name plus a numeric stamp.
 func asideSwaps(path string) []string {

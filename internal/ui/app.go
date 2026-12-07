@@ -32,10 +32,13 @@ const (
 // confirmation is a question whose yes answer throws something away. no is
 // optional — most confirmations just cancel back to ModeWrite on a decline,
 // but recovering a swap has its own cleanup to do when the answer is no.
+// discard, when set, is a third answer on d, and makes the panel name the
+// three as recover, later and discard.
 type confirmation struct {
 	message string
 	yes     func(*App) tea.Cmd
 	no      func(*App) tea.Cmd
+	discard func(*App) tea.Cmd
 }
 
 // recoveryConfirm builds the "recover autosaved changes?" prompt for a
@@ -54,6 +57,10 @@ func recoveryConfirm(ed *editor.Editor) (confirmation, bool) {
 		},
 		no: func(a *App) tea.Cmd {
 			a.ed.SetSwapAside() // not now: offered again next time
+			return nil
+		},
+		discard: func(a *App) tea.Cmd {
+			a.ed.DiscardSwap() // the only answer that deletes it
 			return nil
 		},
 	}, true
@@ -746,6 +753,14 @@ func (a App) keyConfirm(msg tea.KeyMsg) (App, tea.Cmd) {
 		if action == nil {
 			return a, nil
 		}
+		return a, action(&a)
+	case "d", "D":
+		action := a.confirm.discard
+		if action == nil {
+			return a, nil // not a question with a third answer
+		}
+		a.confirm = confirmation{}
+		a.mode = ModeWrite
 		return a, action(&a)
 	case "n", "N", "esc":
 		action := a.confirm.no

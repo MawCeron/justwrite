@@ -1111,6 +1111,53 @@ func TestOpeningADocumentWithANewerSwapOffersRecovery(t *testing.T) {
 	}
 }
 
+// d is the one answer that deletes the swap, and the panel says so.
+func TestDiscardingRecoveryDeletesTheSwap(t *testing.T) {
+	cfgDir := t.TempDir()
+	userConfigDir = func() (string, error) { return cfgDir, nil }
+	path := filepath.Join(t.TempDir(), "draft.md")
+	if err := os.WriteFile(path, []byte("en disco"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writer := editor.New()
+	writer.Path = path
+	writer.SetText("autosalvado")
+	if err := writer.WriteSwap(); err != nil {
+		t.Fatal(err)
+	}
+
+	a, err := NewApp(path)
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+	a.w, a.h = 80, 24
+	if view := ansi.Strip(a.View()); !strings.Contains(view, "d discard") {
+		t.Errorf("the recovery panel does not offer discard:\n%s", view)
+	}
+	a, _ = press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+
+	if a.mode != ModeWrite || a.ed.Text() != "en disco" {
+		t.Errorf("mode = %v, Text() = %q; want ModeWrite and the disk content", a.mode, a.ed.Text())
+	}
+	if next, _ := NewApp(path); next.mode == ModeConfirm {
+		t.Error("a discarded swap was offered again")
+	}
+}
+
+// d means nothing on an ordinary yes/no question.
+func TestDOnAYesNoQuestionDoesNothing(t *testing.T) {
+	a := testApp(t)
+	a = typeRunes(a, "texto")
+	a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlN})
+	if a.mode != ModeConfirm {
+		t.Fatalf("mode = %v, want ModeConfirm", a.mode)
+	}
+	a, _ = press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	if a.mode != ModeConfirm || a.ed.Text() != "texto" {
+		t.Errorf("mode = %v, Text() = %q; want the question still open", a.mode, a.ed.Text())
+	}
+}
+
 // A save has nothing left to recover from, so it clears the swap it leaves
 // behind while editing.
 func TestSavingRemovesTheSwap(t *testing.T) {

@@ -290,6 +290,11 @@ func (a App) confirmPanel() string {
 	width := min(a.panelWidth(), 52) // a question needs less room than a listing
 	keys := overlayStyle.Render("  y") + overlayDimStyle.Render(" yes    ") +
 		overlayStyle.Render("n") + overlayDimStyle.Render(" no")
+	if a.confirm.discard != nil {
+		keys = overlayStyle.Render("  y") + overlayDimStyle.Render(" recover    ") +
+			overlayStyle.Render("n") + overlayDimStyle.Render(" later    ") +
+			overlayStyle.Render("d") + overlayDimStyle.Render(" discard")
+	}
 	body := []string{
 		"",
 		overlayStyle.Render("  " + clean(a.confirm.message)), // may quote a file name
