@@ -138,6 +138,8 @@ func (a App) renderLine(vl editor.VisualLine, isCursorRow bool) string {
 			text = string(buf[i])
 			if buf[i] == '\t' {
 				text = strings.Repeat(" ", widths[i-vl.Start])
+			} else if pic, ok := editor.ControlPicture(buf[i]); ok {
+				text = string(pic)
 			}
 		case i != cursor:
 			// Past the end of the row, with no cursor to park here.
