@@ -394,7 +394,7 @@ func (e *Editor) PendingSwap() (content string, ok bool) {
 		os.Remove(sp)
 		return "", false
 	}
-	b, err := os.ReadFile(sp)
+	b, err := readText(sp)
 	if err != nil {
 		return "", false
 	}

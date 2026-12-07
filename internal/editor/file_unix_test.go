@@ -76,3 +76,18 @@ func TestLoadRefusesAFIFO(t *testing.T) {
 		}
 	})
 }
+
+// A swap that is a FIFO must not hang startup on its way to being offered.
+func TestPendingSwapIgnoresAFIFO(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nota.md")
+	e := New()
+	e.Path = path
+	if err := syscall.Mkfifo(e.swapPath(), 0o600); err != nil {
+		t.Skipf("mkfifo: %v", err)
+	}
+	within(t, func() {
+		if _, ok := e.PendingSwap(); ok {
+			t.Error("PendingSwap offered a FIFO")
+		}
+	})
+}
