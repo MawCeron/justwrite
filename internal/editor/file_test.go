@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -767,6 +768,31 @@ func TestAnUnnamedDocumentAutosavesUntilItIsNamed(t *testing.T) {
 	}
 	if left, _ := os.ReadDir(swaps); len(left) != 0 {
 		t.Errorf("%d files left in the unnamed swap directory after naming", len(left))
+	}
+}
+
+// deadPID is above every platform's pid limit, so no process ever has it.
+const deadPID = 1 << 30
+
+// An unnamed swap is offered only once the session that wrote it is gone: a
+// running justwrite's, this one's included, is left alone.
+func TestOnlyACrashedSessionsUnnamedSwapIsOffered(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(encodeSwap(text)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(strconv.Itoa(os.Getpid())+"-2.jw.swp", "de una sesión viva")
+	write(strconv.Itoa(deadPID)+"-1.jw.swp", "la más vieja")
+	write(strconv.Itoa(deadPID)+"-3.jw.swp", "de una sesión caída")
+
+	e := New()
+	e.UnnamedSwapDir = dir
+	content, ok := e.PendingSwap()
+	if !ok || content != "de una sesión caída" {
+		t.Errorf("PendingSwap = %q, %v, want the newest crashed session's", content, ok)
 	}
 }
 

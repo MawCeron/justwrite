@@ -1178,6 +1178,46 @@ func TestAutosaveCoversAnUnnamedDocument(t *testing.T) {
 	}
 }
 
+// Text typed into an unnamed document survives a crash: the next start offers
+// it, and recovering it asks for a name.
+func TestAnUnnamedDocumentIsRecoveredAfterACrash(t *testing.T) {
+	a := testApp(t)
+	a = typeRunes(a, "sin nombre")
+	m, _ := a.Update(autosaveTick{})
+	a = m.(App)
+
+	// While this session runs its swap is its own, not a crash to recover.
+	if next, _ := NewApp(""); next.mode == ModeConfirm {
+		t.Fatal("a running session's swap was offered")
+	}
+
+	// The process dies without saving: its swap now names a pid that is gone.
+	dir, _ := appFile("unnamed")
+	swaps, _ := filepath.Glob(filepath.Join(dir, "*.jw.swp"))
+	if len(swaps) != 1 {
+		t.Fatalf("unnamed swaps = %v, want one", swaps)
+	}
+	_, rest, _ := strings.Cut(filepath.Base(swaps[0]), "-")
+	if err := os.Rename(swaps[0], filepath.Join(dir, fmt.Sprintf("%d-%s", 1<<30, rest))); err != nil {
+		t.Fatal(err)
+	}
+
+	next, err := NewApp("")
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+	if next.mode != ModeConfirm {
+		t.Fatalf("mode = %v, want the recovery prompt", next.mode)
+	}
+	next, _ = press(next, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	if next.ed.Text() != "sin nombre" || !next.ed.Modified {
+		t.Errorf("Text() = %q, Modified = %v; want the recovered text, unsaved", next.ed.Text(), next.ed.Modified)
+	}
+	if next.mode != ModeSaveAs {
+		t.Errorf("mode = %v, want save-as to name it", next.mode)
+	}
+}
+
 // A save has nothing left to recover from, so it clears the swap it leaves
 // behind while editing.
 func TestSavingRemovesTheSwap(t *testing.T) {

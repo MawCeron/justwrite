@@ -2,6 +2,7 @@ package editor
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -446,6 +447,41 @@ func (e *Editor) DiscardSwap() error {
 	return removeSwapAt(sp)
 }
 
+// orphanSwaps is every unnamed swap in dir whose process is no longer running,
+// newest first: the sessions that crashed or were killed before naming their
+// document. A running justwrite's own swap is never among them.
+func orphanSwaps(dir string) []string {
+	if dir == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	type orphan struct {
+		path  string
+		stamp int64
+	}
+	var found []orphan
+	for _, en := range entries {
+		// <pid>-<UnixNano>.jw.swp, as swapPath names them.
+		rest, ok := strings.CutSuffix(en.Name(), ".jw.swp")
+		pidText, stampText, ok2 := strings.Cut(rest, "-")
+		pid, err1 := strconv.Atoi(pidText)
+		stamp, err2 := strconv.ParseInt(stampText, 10, 64)
+		if !ok || !ok2 || err1 != nil || err2 != nil || pid == os.Getpid() || processAlive(pid) {
+			continue
+		}
+		found = append(found, orphan{filepath.Join(dir, en.Name()), stamp})
+	}
+	slices.SortFunc(found, func(a, b orphan) int { return cmp.Compare(b.stamp, a.stamp) })
+	out := make([]string, len(found))
+	for i, o := range found {
+		out[i] = o.path
+	}
+	return out
+}
+
 // asideSwaps is every swap SetSwapAside left for the document at path, newest
 // first: the live swap's name plus a numeric stamp.
 func asideSwaps(path string) []string {
@@ -506,12 +542,14 @@ func isOwnSwap(sp string) bool {
 // left to recover and is removed.
 //
 // The live swap is looked at first, then any set aside, newest first; the
-// first with something to recover is the one reported.
+// first with something to recover is the one reported. An unnamed document
+// looks instead at the unnamed swaps left by sessions that are gone.
 func (e *Editor) PendingSwap() (content string, ok bool) {
-	if e.Path == "" {
-		return "", false
+	candidates := orphanSwaps(e.UnnamedSwapDir)
+	if e.Path != "" {
+		candidates = append([]string{e.swapPath()}, asideSwaps(e.Path)...)
 	}
-	for _, sp := range append([]string{e.swapPath()}, asideSwaps(e.Path)...) {
+	for _, sp := range candidates {
 		if text, ok := e.swapPendingAt(sp); ok {
 			e.offeredSwap = sp
 			return text, true

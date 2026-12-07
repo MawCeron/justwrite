@@ -49,7 +49,7 @@ func recoveryConfirm(ed *editor.Editor) (confirmation, bool) {
 	if !ok {
 		return confirmation{}, false
 	}
-	return confirmation{
+	c := confirmation{
 		message: "recover autosaved changes?",
 		yes: func(a *App) tea.Cmd {
 			a.ed.RecoverSwap(content)
@@ -63,7 +63,17 @@ func recoveryConfirm(ed *editor.Editor) (confirmation, bool) {
 			a.ed.DiscardSwap() // the only answer that deletes it
 			return nil
 		},
-	}, true
+	}
+	if ed.Path == "" {
+		// From a session that ended before the document had a name: recover
+		// it and ask for one straight away.
+		c.message = "recover an unsaved, unnamed document?"
+		c.yes = func(a *App) tea.Cmd {
+			a.ed.RecoverSwap(content)
+			return a.saveAsDialog()
+		}
+	}
+	return c, true
 }
 
 // clearStatus retires a transient message, identified by the sequence number it
@@ -144,6 +154,9 @@ func NewApp(path string) (App, error) {
 			conf = c
 			mode = ModeConfirm
 		}
+	} else if c, ok := recoveryConfirm(ed); ok { // an unnamed one, from a crash
+		conf = c
+		mode = ModeConfirm
 	}
 
 	cfg := loadConfig()

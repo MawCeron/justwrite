@@ -197,7 +197,9 @@ is something unsaved, justwrite writes a hidden `.name.jw.swp` file beside the
 document — the same atomic write a real save uses. A clean save or a clean
 quit removes it; if it is ever still there and differs from the document the
 next time it opens, justwrite offers to recover it: `y` recovers it, `n` or
-`Esc` leaves it for later, and only `d` deletes it.
+`Esc` leaves it for later, and only `d` deletes it. A document that has no
+name yet autosaves into justwrite's config directory instead, and starting
+justwrite without a file after a crash offers it back and asks for a name.
 
 **Saving follows symlinks.** A document opened through a link is written to
 what the link points at, and the link stays.
