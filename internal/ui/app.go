@@ -276,7 +276,7 @@ func (a App) windowTitle() string {
 	if a.ed.Modified {
 		name += "*"
 	}
-	return name + " — " + appName
+	return clean(name) + " — " + appName // the terminal obeys what is in a title too
 }
 
 // ─── Writing ─────────────────────────────────────────────────────────────────

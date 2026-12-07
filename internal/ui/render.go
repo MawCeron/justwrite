@@ -85,6 +85,18 @@ func padLine(line string, leftPad, width int) string {
 	return left + line + right
 }
 
+// clean is s with every control character swapped for its picture, for any
+// string from outside the program on its way to the screen: a file name, a
+// path, an error that quotes one. See editor.ControlPicture.
+func clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		if pic, ok := editor.ControlPicture(r); ok {
+			return pic
+		}
+		return r
+	}, s)
+}
+
 // renderLine draws one row, painting the selection and the block cursor into
 // it. Runs of identical styling are rendered together, so a full page costs a
 // handful of styled writes rather than one per character.

@@ -40,3 +40,17 @@ func TestThePageShowsControlCharactersAsPictures(t *testing.T) {
 		}
 	}
 }
+
+// A file's name reaches the bar and the title, and an error quoting its path
+// reaches the bar too.
+func TestTheBarAndTitleShowControlCharactersAsPictures(t *testing.T) {
+	a := testApp(t)
+	a.ed.Path = "/tmp/" + hostile + ".md"
+	a.status, a.statusErr = "open /tmp/"+hostile+": denied", true
+
+	assertInert(t, "status bar", a.statusBar())
+	assertInert(t, "title", a.windowTitle())
+	if !strings.Contains(a.windowTitle(), "a␛]52") {
+		t.Errorf("title = %q, want the pictures", a.windowTitle())
+	}
+}
