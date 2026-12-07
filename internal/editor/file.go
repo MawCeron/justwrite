@@ -34,6 +34,10 @@ var ErrNotUTF8 = errors.New("the file is not valid UTF-8, so opening it would co
 // a FIFO blocks until something writes to it, and /dev/zero never ends.
 var ErrNotRegular = errors.New("not a regular file")
 
+// ErrBinary means the file holds NUL bytes: a binary, or UTF-16 text, neither
+// of which the editor can open without mangling it on save.
+var ErrBinary = errors.New("the file holds NUL bytes, so it is not plain text")
+
 // maxFileSize is the most Load or the swap read will take in. The buffer holds
 // runes, so this costs up to four times as much in memory.
 // ponytail: fixed cap, make it configurable if someone edits bigger texts.
@@ -68,6 +72,8 @@ func readText(path string) ([]byte, error) {
 		return nil, err
 	case len(b) > maxFileSize:
 		return nil, ErrTooLarge
+	case bytes.IndexByte(b, 0) >= 0:
+		return nil, ErrBinary
 	case !utf8.Valid(b):
 		return nil, ErrNotUTF8
 	}

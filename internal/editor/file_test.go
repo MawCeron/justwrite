@@ -528,6 +528,19 @@ func TestLoadRefusesAnOversizedFile(t *testing.T) {
 	}
 }
 
+// NUL bytes mean a binary or UTF-16 text, both valid UTF-8 as far as
+// utf8.Valid can tell, and both mangled by the next save.
+func TestLoadRefusesNULBytes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "utf16.txt")
+	if err := os.WriteFile(path, []byte("h\x00o\x00l\x00a\x00"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e := New()
+	if err := e.Load(path); !errors.Is(err, ErrBinary) {
+		t.Errorf("Load = %v, want ErrBinary", err)
+	}
+}
+
 func TestIsBinary(t *testing.T) {
 	dir := t.TempDir()
 	for _, c := range []struct {
