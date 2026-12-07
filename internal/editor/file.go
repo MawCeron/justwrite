@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -87,6 +88,9 @@ func readText(path string) ([]byte, error) {
 // the name and asking again for something the user already typed.
 func (e *Editor) Load(path string) error {
 	b, err := readText(path)
+	if err == nil || errors.Is(err, fs.ErrNotExist) {
+		e.offeredSwap, e.recoveredSwap = "", "" // they belonged to the last document
+	}
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		e.SetText("")
@@ -397,7 +401,47 @@ func decodeSwap(b []byte) (string, bool) {
 // save or a clean quit. A missing swap, or an unnamed document with no swap
 // to have, is not an error.
 func (e *Editor) RemoveSwap() error {
+	if e.recoveredSwap != "" {
+		removeSwapAt(e.recoveredSwap)
+		e.recoveredSwap = ""
+	}
 	return removeSwapAt(e.swapPath())
+}
+
+// SetSwapAside keeps the offered swap for a later session instead of
+// recovering it now. The live swap is renamed out of autosave's way, so the
+// edits made from here on cannot write over it; one already set aside stays
+// where it is.
+func (e *Editor) SetSwapAside() error {
+	sp := e.offeredSwap
+	e.offeredSwap = ""
+	if sp == "" || sp != e.swapPath() {
+		return nil
+	}
+	return os.Rename(sp, sp+"."+strconv.FormatInt(time.Now().UnixNano(), 10))
+}
+
+// asideSwaps is every swap SetSwapAside left for the document at path, newest
+// first: the live swap's name plus a numeric stamp.
+func asideSwaps(path string) []string {
+	live := swapFor(path)
+	dir, prefix := filepath.Dir(live), filepath.Base(live)+"."
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, en := range entries {
+		stamp, ok := strings.CutPrefix(en.Name(), prefix)
+		if ok && stamp != "" && strings.Trim(stamp, "0123456789") == "" {
+			out = append(out, filepath.Join(dir, en.Name()))
+		}
+	}
+	// Stamps are UnixNano, all the same length for centuries, so the
+	// names sort by age.
+	slices.Sort(out)
+	slices.Reverse(out)
+	return out
 }
 
 // removeSwapAt deletes the swap at sp, but only one justwrite wrote: whatever
@@ -435,11 +479,24 @@ func isOwnSwap(sp string) bool {
 // a clock skewed, a filesystem kept coarse times) and the swap still be the
 // only copy of the local edits. A swap that matches the document has nothing
 // left to recover and is removed.
+//
+// The live swap is looked at first, then any set aside, newest first; the
+// first with something to recover is the one reported.
 func (e *Editor) PendingSwap() (content string, ok bool) {
-	sp := e.swapPath()
-	if sp == "" {
+	if e.Path == "" {
 		return "", false
 	}
+	for _, sp := range append([]string{e.swapPath()}, asideSwaps(e.Path)...) {
+		if text, ok := e.swapPendingAt(sp); ok {
+			e.offeredSwap = sp
+			return text, true
+		}
+	}
+	return "", false
+}
+
+// swapPendingAt is PendingSwap for the one swap at sp.
+func (e *Editor) swapPendingAt(sp string) (string, bool) {
 	b, err := readText(sp)
 	if err != nil {
 		return "", false
@@ -470,6 +527,7 @@ func (e *Editor) RecoverSwap(content string) {
 	e.Modified = true
 	e.saved = unsaved // no undo depth is the recovered text's, only a real save
 	e.refreshLoadedStat()
+	e.recoveredSwap, e.offeredSwap = e.offeredSwap, ""
 }
 
 // IsBinary reports whether a file looks like something other than text, using

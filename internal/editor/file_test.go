@@ -692,6 +692,55 @@ func TestAForeignFileAtTheSwapsNameIsNeverDeleted(t *testing.T) {
 	}
 }
 
+// A swap set aside is out of autosave's way, is still offered later, and once
+// recovered goes away with the next save.
+func TestASwapSetAsideSurvivesUntilItIsRecoveredAndSaved(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nota.md")
+	if err := os.WriteFile(path, []byte("en disco"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e := New()
+	e.Path = path
+	e.SetText("para después")
+	if err := e.WriteSwap(); err != nil {
+		t.Fatal(err)
+	}
+
+	e = New()
+	if err := e.Load(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := e.PendingSwap(); !ok {
+		t.Fatal("the swap was not offered")
+	}
+	if err := e.SetSwapAside(); err != nil {
+		t.Fatalf("SetSwapAside: %v", err)
+	}
+	e.InsertString(" otra cosa")
+	if err := e.WriteSwap(); err != nil { // the live swap, for this session
+		t.Fatal(err)
+	}
+	if err := e.RemoveSwap(); err != nil { // as a clean quit does
+		t.Fatal(err)
+	}
+
+	e = New()
+	if err := e.Load(path); err != nil {
+		t.Fatal(err)
+	}
+	content, ok := e.PendingSwap()
+	if !ok || content != "para después" {
+		t.Fatalf("PendingSwap = %q, %v, want the swap set aside", content, ok)
+	}
+	e.RecoverSwap(content)
+	if err := e.Save(); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	if swaps := asideSwaps(path); len(swaps) != 0 {
+		t.Errorf("after a save, swaps set aside = %v, want none", swaps)
+	}
+}
+
 func TestRemoveSwapDeletesIt(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nota.md")
 	e := New()

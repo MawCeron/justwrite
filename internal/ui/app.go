@@ -53,7 +53,7 @@ func recoveryConfirm(ed *editor.Editor) (confirmation, bool) {
 			return nil
 		},
 		no: func(a *App) tea.Cmd {
-			a.ed.RemoveSwap() // declined — nothing left worth keeping it for
+			a.ed.SetSwapAside() // not now: offered again next time
 			return nil
 		},
 	}, true

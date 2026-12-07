@@ -1064,22 +1064,51 @@ func TestOpeningADocumentWithANewerSwapOffersRecovery(t *testing.T) {
 		}
 	})
 
-	t.Run("n keeps the disk version and drops the swap", func(t *testing.T) {
-		path, swap := setup(t)
-		a, err := NewApp(path)
-		if err != nil {
-			t.Fatalf("NewApp: %v", err)
-		}
+	for _, key := range []tea.KeyMsg{
+		{Type: tea.KeyRunes, Runes: []rune{'n'}},
+		{Type: tea.KeyEsc},
+	} {
+		t.Run(key.String()+" leaves it for the next start", func(t *testing.T) {
+			path, _ := setup(t)
+			a, err := NewApp(path)
+			if err != nil {
+				t.Fatalf("NewApp: %v", err)
+			}
 
-		a, _ = press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+			a, _ = press(a, key)
+			if a.ed.Text() != "en disco" {
+				t.Errorf("Text() = %q, want the disk content untouched", a.ed.Text())
+			}
+			// What gets typed now autosaves without touching the swap left
+			// for later.
+			a = typeRunes(a, " y más")
+			m, _ := a.Update(autosaveTick{})
+			a = m.(App)
 
-		if a.ed.Text() != "en disco" {
-			t.Errorf("Text() = %q, want the disk content untouched", a.ed.Text())
-		}
-		if _, err := os.Stat(swap); !os.IsNotExist(err) {
-			t.Error("declining recovery should have removed the swap")
-		}
-	})
+			next, err := NewApp(path)
+			if err != nil {
+				t.Fatalf("NewApp: %v", err)
+			}
+			if next.mode != ModeConfirm {
+				t.Fatalf("mode on the next start = %v, want ModeConfirm", next.mode)
+			}
+			// The newest swap comes first: this session's. Recover it and
+			// save, and the one left for later is next.
+			next, _ = press(next, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+			if next.ed.Text() != "en disco y más" {
+				t.Fatalf("first offered %q, want this session's edits", next.ed.Text())
+			}
+			next, _ = press(next, tea.KeyMsg{Type: tea.KeyCtrlS})
+			next, err = NewApp(path)
+			if err != nil {
+				t.Fatalf("NewApp: %v", err)
+			}
+			next, _ = press(next, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+			if next.ed.Text() != "autosalvado" {
+				t.Errorf("recovered %q, want the swap left for later", next.ed.Text())
+			}
+		})
+	}
 }
 
 // A save has nothing left to recover from, so it clears the swap it leaves

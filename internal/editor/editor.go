@@ -63,6 +63,11 @@ type Editor struct {
 	// exist the last time this was recorded.
 	loadedModTime time.Time
 
+	// offeredSwap is the swap PendingSwap last reported, the one RecoverSwap
+	// and SetSwapAside act on. recoveredSwap is a swap whose text was
+	// recovered; RemoveSwap clears it along with the live one.
+	offeredSwap, recoveredSwap string
+
 	clipboard string
 
 	// wrapped is VisualLines' last answer, valid for exactly the text in
@@ -126,6 +131,7 @@ func (e *Editor) NewDocument() {
 	e.cursor = 0
 	e.Path = ""
 	e.Modified = false
+	e.offeredSwap, e.recoveredSwap = "", ""
 }
 
 // ─── Selection ───────────────────────────────────────────────────────────────
