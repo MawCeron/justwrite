@@ -292,7 +292,7 @@ func (a App) confirmPanel() string {
 		overlayStyle.Render("n") + overlayDimStyle.Render(" no")
 	body := []string{
 		"",
-		overlayStyle.Render("  " + a.confirm.message),
+		overlayStyle.Render("  " + clean(a.confirm.message)), // may quote a file name
 		"",
 		keys,
 		"",
@@ -310,7 +310,7 @@ func (a App) conflictPanel() string {
 		overlayStyle.Render("s") + overlayDimStyle.Render(" save as")
 	body := []string{
 		"",
-		overlayStyle.Render("  " + filepath.Base(a.ed.Path) + " changed on disk"),
+		overlayStyle.Render("  " + clean(filepath.Base(a.ed.Path)) + " changed on disk"),
 		overlayDimStyle.Render("  since it was opened here."),
 		"",
 		keys,

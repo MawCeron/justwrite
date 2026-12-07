@@ -562,8 +562,10 @@ func (a *App) openDialog() tea.Cmd {
 func (a *App) saveAsDialog() tea.Cmd {
 	sniff := a.exp.refresh(a.startDir(), "")
 	suggested := ""
-	if a.ed.Path != "" {
-		suggested = filepath.Base(a.ed.Path)
+	// A name holding control characters is left out rather than cleaned: the
+	// field shows its value raw, and a cleaned one would save somewhere else.
+	if base := filepath.Base(a.ed.Path); a.ed.Path != "" && clean(base) == base {
+		suggested = base
 	}
 	a.name.SetValue(suggested)
 	a.name.CursorEnd()

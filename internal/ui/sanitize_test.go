@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -53,4 +55,38 @@ func TestTheBarAndTitleShowControlCharactersAsPictures(t *testing.T) {
 	if !strings.Contains(a.windowTitle(), "a␛]52") {
 		t.Errorf("title = %q, want the pictures", a.windowTitle())
 	}
+}
+
+// File names reach the dialogs from a directory listing, the open file's
+// path, and the questions that quote them.
+func TestDialogsShowControlCharactersAsPictures(t *testing.T) {
+	dir := t.TempDir()
+	name := hostile + ".md"
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644); err != nil {
+		t.Skipf("this filesystem refuses the name: %v", err)
+	}
+	a := testApp(t)
+	a.ed.Path = filepath.Join(dir, name)
+
+	a.saveAsDialog()
+	if a.name.Value() != "" {
+		t.Errorf("save-as prefilled %q, want nothing for a name it cannot show", a.name.Value())
+	}
+	assertInert(t, "save-as dialog", a.View())
+
+	a.mode = ModeOpen
+	a.exp.refresh(dir+"\x1b]0;x\x07", "") // the directory's own path, in the header
+	assertInert(t, "open dialog header", a.View())
+	a.exp.refresh(dir, "")
+	assertInert(t, "open dialog listing", a.View())
+	if !strings.Contains(ansi.Strip(a.View()), "a␛]52") {
+		t.Errorf("listing does not show the pictures:\n%s", ansi.Strip(a.View()))
+	}
+
+	a.mode = ModeConflict
+	assertInert(t, "conflict panel", a.View())
+
+	a.mode = ModeConfirm
+	a.confirm = confirmation{message: "overwrite " + name + "?"}
+	assertInert(t, "confirmation", a.View())
 }

@@ -274,7 +274,7 @@ func (e *explorer) rows(n, width int, focused bool) []string {
 		}
 		it := e.shown[i]
 
-		name := it.name
+		name := clean(it.name) // a name on disk can be anything
 		if it.recent {
 			// A path, not a name — truncate from the left like the dialog's
 			// own title does, so the filename at the end stays legible
@@ -333,6 +333,7 @@ func (a App) filePanel() string {
 // dirLabel shortens the current path from the left. The tail is the part that
 // says where you are; the drive letter never is.
 func dirLabel(dir string, room int) string {
+	dir = clean(dir)
 	room = max(room, 8)
 	if ansi.StringWidth(dir) <= room {
 		return dir
