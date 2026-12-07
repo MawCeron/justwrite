@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MawCeron/justwrite/internal/editor"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -1011,8 +1012,8 @@ func TestAutosaveTickWritesSwapWhenModified(t *testing.T) {
 	if err != nil {
 		t.Fatalf("swap file: %v", err)
 	}
-	if string(b) != "hola mundo" {
-		t.Errorf("swap content = %q, want %q", b, "hola mundo")
+	if !strings.HasPrefix(string(b), "justwrite-swap ") || !strings.HasSuffix(string(b), "\nhola mundo") {
+		t.Errorf("swap = %q, want %q behind justwrite's header", b, "hola mundo")
 	}
 }
 
@@ -1030,7 +1031,10 @@ func TestOpeningADocumentWithANewerSwapOffersRecovery(t *testing.T) {
 			t.Fatal(err)
 		}
 		swap = filepath.Join(dir, ".draft.md.jw.swp")
-		if err := os.WriteFile(swap, []byte("autosalvado"), 0o644); err != nil {
+		writer := editor.New()
+		writer.Path = path
+		writer.SetText("autosalvado")
+		if err := writer.WriteSwap(); err != nil {
 			t.Fatal(err)
 		}
 		future := time.Now().Add(time.Second)

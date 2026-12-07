@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -581,8 +582,8 @@ func TestWriteSwapCreatesADotfileBesideTheDocument(t *testing.T) {
 	if err != nil {
 		t.Fatalf("swap file: %v", err)
 	}
-	if string(b) != "borrador" {
-		t.Errorf("swap content = %q, want %q", b, "borrador")
+	if body, ok := decodeSwap(b); !ok || body != "borrador" {
+		t.Errorf("swap = %q, want %q behind a valid header", b, "borrador")
 	}
 
 	// The write goes through a temp file, same as a real save; nothing else
@@ -632,6 +633,29 @@ func TestVimsSwapIsLeftAlone(t *testing.T) {
 	e.RemoveSwap()
 	if _, err := os.Stat(vim); err != nil {
 		t.Errorf("Vim's swap is gone: %v", err)
+	}
+}
+
+// Only a swap with justwrite's header and a matching checksum is offered: not
+// one in an older or foreign format, nor one whose body was cut short.
+func TestPendingSwapRefusesAnythingItDidNotWrite(t *testing.T) {
+	good := encodeSwap("autosalvado")
+	for name, content := range map[string]string{
+		"no header":  "autosalvado",
+		"bad sum":    swapMagic + strings.Repeat("0", 64) + "\nautosalvado",
+		"truncated":  good[:len(good)-3],
+		"no newline": swapMagic,
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := New()
+			e.Path = filepath.Join(t.TempDir(), "nota.md")
+			if err := os.WriteFile(e.swapPath(), []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if got, ok := e.PendingSwap(); ok {
+				t.Errorf("PendingSwap offered %q", got)
+			}
+		})
 	}
 }
 

@@ -2,6 +2,8 @@ package editor
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"io/fs"
@@ -360,7 +362,35 @@ func (e *Editor) WriteSwap() error {
 	}
 	// Private whatever the umask or the document's own mode: it is an
 	// unsaved draft, and it sits in a directory others may be able to read.
-	return atomicWrite(sp, e.crlfText(), 0o600, true)
+	return atomicWrite(sp, encodeSwap(e.crlfText()), 0o600, true)
+}
+
+// swapMagic opens every swap justwrite writes, with the format's version.
+const swapMagic = "justwrite-swap 1 "
+
+// encodeSwap is body behind a header line: swapMagic and the body's SHA-256.
+// Reading checks both, so a file that only has the swap's name (another
+// program's, a truncated copy) is never taken for an autosave.
+func encodeSwap(body string) string {
+	sum := sha256.Sum256([]byte(body))
+	return swapMagic + hex.EncodeToString(sum[:]) + "\n" + body
+}
+
+// decodeSwap is encodeSwap's body, and false for anything it did not write.
+func decodeSwap(b []byte) (string, bool) {
+	rest, ok := bytes.CutPrefix(b, []byte(swapMagic))
+	if !ok {
+		return "", false
+	}
+	sum, body, ok := bytes.Cut(rest, []byte("\n"))
+	if !ok {
+		return "", false
+	}
+	want := sha256.Sum256(body)
+	if string(sum) != hex.EncodeToString(want[:]) {
+		return "", false
+	}
+	return string(body), true
 }
 
 // RemoveSwap deletes the swap file, once it is no longer needed: a clean
@@ -399,7 +429,11 @@ func (e *Editor) PendingSwap() (content string, ok bool) {
 	if err != nil {
 		return "", false
 	}
-	text, _ := normalizeLineEndings(string(b))
+	body, ok := decodeSwap(b)
+	if !ok {
+		return "", false
+	}
+	text, _ := normalizeLineEndings(body)
 	return text, true
 }
 
