@@ -3,10 +3,12 @@
 package editor
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // New documents get what any other program would create under the user's
@@ -47,4 +49,30 @@ func TestNewFilesAndSwapsHonourTheUmask(t *testing.T) {
 			t.Errorf("umask %03o: swap is %03o, want %03o", c.umask, got, c.swapMode)
 		}
 	}
+}
+
+// within fails the test if f has not returned in a second: a read that
+// blocks on a FIFO would otherwise hang the whole suite.
+func within(t *testing.T, f func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() { f(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("blocked")
+	}
+}
+
+func TestLoadRefusesAFIFO(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tuberia")
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Skipf("mkfifo: %v", err)
+	}
+	e := New()
+	within(t, func() {
+		if err := e.Load(path); !errors.Is(err, ErrNotRegular) {
+			t.Errorf("Load = %v, want ErrNotRegular", err)
+		}
+	})
 }

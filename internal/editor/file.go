@@ -30,19 +30,47 @@ var ErrExternalChange = errors.New("the file on disk has changed since it was op
 // such byte into U+FFFD and the next save would write that over the original.
 var ErrNotUTF8 = errors.New("the file is not valid UTF-8, so opening it would corrupt it on save")
 
+// ErrNotRegular means path is a pipe, a device, a socket or a folder. Reading
+// a FIFO blocks until something writes to it, and /dev/zero never ends.
+var ErrNotRegular = errors.New("not a regular file")
+
+// readText reads path as text, refusing anything that is not a regular file
+// of valid UTF-8. The type is checked before the open,
+// since opening a FIFO is what blocks.
+func readText(path string) ([]byte, error) {
+	info, err := os.Stat(path) // follows symlinks, so a link to a file is fine
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, ErrNotRegular
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(f)
+	switch {
+	case err != nil:
+		return nil, err
+	case !utf8.Valid(b):
+		return nil, ErrNotUTF8
+	}
+	return b, nil
+}
+
 // Load reads path into the document. A file that does not exist yet is not an
 // error: the name is kept so ctrl+s saves straight to it, instead of dropping
 // the name and asking again for something the user already typed.
 func (e *Editor) Load(path string) error {
-	b, err := os.ReadFile(path)
+	b, err := readText(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		e.SetText("")
 		e.cursor = 0
 	case err != nil:
 		return err
-	case !utf8.Valid(b):
-		return ErrNotUTF8
 	default:
 		text, crlf := normalizeLineEndings(string(b))
 		e.SetText(text)
