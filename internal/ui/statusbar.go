@@ -107,12 +107,13 @@ func (a App) note() string {
 	if a.ed.Modified {
 		name += "*"
 	}
+	// Both can come from outside: a file's name, an error quoting a path.
 	switch {
 	case a.status == "":
-		return name
+		return clean(name)
 	case name == "":
-		return a.status
+		return clean(a.status)
 	default:
-		return name + " · " + a.status
+		return clean(name + " · " + a.status)
 	}
 }

@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -314,6 +316,36 @@ func TestAFailedSaveLeavesTheOriginalAlone(t *testing.T) {
 	}
 }
 
+// SaveAs onto the file that is already open is a save, with Save's check for
+// an external change; only a different file skips it.
+func TestSaveAsOntoTheOpenFileChecksForAnExternalChange(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nota.md")
+	if err := os.WriteFile(path, []byte("original"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e := New()
+	if err := e.Load(path); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	future := time.Now().Add(time.Hour)
+	if err := os.WriteFile(path, []byte("changed elsewhere"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, future, future); err != nil {
+		t.Fatal(err)
+	}
+	e.InsertString(" editado")
+
+	// Another spelling of the same path is still the same file.
+	other := filepath.Join(filepath.Dir(path), ".", "nota.md")
+	if err := e.SaveAs(other); !errors.Is(err, ErrExternalChange) {
+		t.Fatalf("SaveAs onto the open file = %v, want ErrExternalChange", err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "changed elsewhere" {
+		t.Errorf("file = %q, want the external change left alone", b)
+	}
+}
+
 func TestSaveAsKeepsTheOldNameWhenItFails(t *testing.T) {
 	e := New()
 	e.SetText("texto")
@@ -479,6 +511,38 @@ func TestLoadReportsRealErrors(t *testing.T) {
 	}
 }
 
+// A file over the cap is refused from its size alone, before anything is
+// read: the file here is sparse, so reading it would allocate the whole cap.
+func TestLoadRefusesAnOversizedFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "enorme.txt")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(maxFileSize + 1); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+
+	e := New()
+	if err := e.Load(path); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("Load = %v, want ErrTooLarge", err)
+	}
+}
+
+// NUL bytes mean a binary or UTF-16 text, both valid UTF-8 as far as
+// utf8.Valid can tell, and both mangled by the next save.
+func TestLoadRefusesNULBytes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "utf16.txt")
+	if err := os.WriteFile(path, []byte("h\x00o\x00l\x00a\x00"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e := New()
+	if err := e.Load(path); !errors.Is(err, ErrBinary) {
+		t.Errorf("Load = %v, want ErrBinary", err)
+	}
+}
+
 func TestIsBinary(t *testing.T) {
 	dir := t.TempDir()
 	for _, c := range []struct {
@@ -514,13 +578,13 @@ func TestWriteSwapCreatesADotfileBesideTheDocument(t *testing.T) {
 		t.Fatalf("WriteSwap: %v", err)
 	}
 
-	swap := filepath.Join(filepath.Dir(path), ".nota.md.swp")
+	swap := filepath.Join(filepath.Dir(path), ".nota.md.jw.swp")
 	b, err := os.ReadFile(swap)
 	if err != nil {
 		t.Fatalf("swap file: %v", err)
 	}
-	if string(b) != "borrador" {
-		t.Errorf("swap content = %q, want %q", b, "borrador")
+	if body, ok := decodeSwap(b); !ok || body != "borrador" {
+		t.Errorf("swap = %q, want %q behind a valid header", b, "borrador")
 	}
 
 	// The write goes through a temp file, same as a real save; nothing else
@@ -542,6 +606,196 @@ func TestWriteSwapIsANoOpWithoutAPath(t *testing.T) {
 	}
 }
 
+// Vim keeps its own swap at .name.swp beside the file. justwrite must neither
+// offer it as recovered text nor delete it on save or on its way out.
+func TestVimsSwapIsLeftAlone(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "nota.md")
+	if err := os.WriteFile(path, []byte("uno"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	vim := filepath.Join(dir, ".nota.md.swp")
+	if err := os.WriteFile(vim, []byte("b0VIM 9.1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	touchLater(t, vim) // newer than the document, as a live Vim swap is
+
+	e := New()
+	if err := e.Load(path); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if _, ok := e.PendingSwap(); ok {
+		t.Error("PendingSwap offered Vim's swap")
+	}
+	e.InsertString(" dos")
+	if err := e.Save(); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	e.RemoveSwap()
+	if _, err := os.Stat(vim); err != nil {
+		t.Errorf("Vim's swap is gone: %v", err)
+	}
+}
+
+// Only a swap with justwrite's header and a matching checksum is offered: not
+// one in an older or foreign format, nor one whose body was cut short.
+func TestPendingSwapRefusesAnythingItDidNotWrite(t *testing.T) {
+	good := encodeSwap("autosalvado")
+	for name, content := range map[string]string{
+		"no header":  "autosalvado",
+		"bad sum":    swapMagic + strings.Repeat("0", 64) + "\nautosalvado",
+		"truncated":  good[:len(good)-3],
+		"no newline": swapMagic,
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := New()
+			e.Path = filepath.Join(t.TempDir(), "nota.md")
+			if err := os.WriteFile(e.swapPath(), []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if got, ok := e.PendingSwap(); ok {
+				t.Errorf("PendingSwap offered %q", got)
+			}
+		})
+	}
+}
+
+// A file at the swap's name that justwrite did not write survives every path
+// that removes a swap: a save, RemoveSwap, and the stale-swap cleanup.
+func TestAForeignFileAtTheSwapsNameIsNeverDeleted(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "nota.md")
+	if err := os.WriteFile(path, []byte("uno"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	foreign := swapFor(path)
+	if err := os.WriteFile(foreign, []byte("no es mio"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour) // older than the document: "stale"
+	if err := os.Chtimes(foreign, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	e := New()
+	if err := e.Load(path); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	e.PendingSwap()
+	e.InsertString(" dos")
+	if err := e.Save(); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	e.RemoveSwap()
+
+	if b, err := os.ReadFile(foreign); err != nil || string(b) != "no es mio" {
+		t.Errorf("foreign file = %q, %v; want it untouched", b, err)
+	}
+}
+
+// A swap set aside is out of autosave's way, is still offered later, and once
+// recovered goes away with the next save.
+func TestASwapSetAsideSurvivesUntilItIsRecoveredAndSaved(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nota.md")
+	if err := os.WriteFile(path, []byte("en disco"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e := New()
+	e.Path = path
+	e.SetText("para después")
+	if err := e.WriteSwap(); err != nil {
+		t.Fatal(err)
+	}
+
+	e = New()
+	if err := e.Load(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := e.PendingSwap(); !ok {
+		t.Fatal("the swap was not offered")
+	}
+	if err := e.SetSwapAside(); err != nil {
+		t.Fatalf("SetSwapAside: %v", err)
+	}
+	e.InsertString(" otra cosa")
+	if err := e.WriteSwap(); err != nil { // the live swap, for this session
+		t.Fatal(err)
+	}
+	if err := e.RemoveSwap(); err != nil { // as a clean quit does
+		t.Fatal(err)
+	}
+
+	e = New()
+	if err := e.Load(path); err != nil {
+		t.Fatal(err)
+	}
+	content, ok := e.PendingSwap()
+	if !ok || content != "para después" {
+		t.Fatalf("PendingSwap = %q, %v, want the swap set aside", content, ok)
+	}
+	e.RecoverSwap(content)
+	if err := e.Save(); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	if swaps := asideSwaps(path); len(swaps) != 0 {
+		t.Errorf("after a save, swaps set aside = %v, want none", swaps)
+	}
+}
+
+// An unnamed document autosaves into UnnamedSwapDir, and naming it moves the
+// text to the named file and leaves nothing behind there.
+func TestAnUnnamedDocumentAutosavesUntilItIsNamed(t *testing.T) {
+	swaps := filepath.Join(t.TempDir(), "unnamed")
+	e := New()
+	e.UnnamedSwapDir = swaps
+	e.SetText("sin nombre todavía")
+	if err := e.WriteSwap(); err != nil {
+		t.Fatalf("WriteSwap: %v", err)
+	}
+	b, err := os.ReadFile(e.swapPath())
+	if err != nil {
+		t.Fatalf("the unnamed swap: %v", err)
+	}
+	if body, ok := decodeSwap(b); !ok || body != "sin nombre todavía" {
+		t.Errorf("unnamed swap = %q, want the text behind a valid header", b)
+	}
+	if filepath.Dir(e.swapPath()) != swaps {
+		t.Errorf("swap at %s, want it in %s", e.swapPath(), swaps)
+	}
+
+	if err := e.SaveAs(filepath.Join(t.TempDir(), "nombrado.md")); err != nil {
+		t.Fatalf("SaveAs: %v", err)
+	}
+	if left, _ := os.ReadDir(swaps); len(left) != 0 {
+		t.Errorf("%d files left in the unnamed swap directory after naming", len(left))
+	}
+}
+
+// deadPID is above every platform's pid limit, so no process ever has it.
+const deadPID = 1 << 30
+
+// An unnamed swap is offered only once the session that wrote it is gone: a
+// running justwrite's, this one's included, is left alone.
+func TestOnlyACrashedSessionsUnnamedSwapIsOffered(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(encodeSwap(text)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(strconv.Itoa(os.Getpid())+"-2.jw.swp", "de una sesión viva")
+	write(strconv.Itoa(deadPID)+"-1.jw.swp", "la más vieja")
+	write(strconv.Itoa(deadPID)+"-3.jw.swp", "de una sesión caída")
+
+	e := New()
+	e.UnnamedSwapDir = dir
+	content, ok := e.PendingSwap()
+	if !ok || content != "de una sesión caída" {
+		t.Errorf("PendingSwap = %q, %v, want the newest crashed session's", content, ok)
+	}
+}
+
 func TestRemoveSwapDeletesIt(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nota.md")
 	e := New()
@@ -554,7 +808,7 @@ func TestRemoveSwapDeletesIt(t *testing.T) {
 	if err := e.RemoveSwap(); err != nil {
 		t.Fatalf("RemoveSwap: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(filepath.Dir(path), ".nota.md.swp")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(filepath.Dir(path), ".nota.md.jw.swp")); !errors.Is(err, os.ErrNotExist) {
 		t.Error("the swap file is still there")
 	}
 
@@ -586,7 +840,7 @@ func TestPendingSwap(t *testing.T) {
 		if err := e.WriteSwap(); err != nil {
 			t.Fatal(err)
 		}
-		touchLater(t, filepath.Join(filepath.Dir(path), ".nota.md.swp"))
+		touchLater(t, filepath.Join(filepath.Dir(path), ".nota.md.jw.swp"))
 
 		content, ok := e.PendingSwap()
 		if !ok || content != "autosalvado, más nuevo" {
@@ -594,24 +848,43 @@ func TestPendingSwap(t *testing.T) {
 		}
 	})
 
-	t.Run("a swap no newer than the document is stale and removed", func(t *testing.T) {
+	t.Run("a swap older than the document is still offered", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "nota.md")
 		if err := os.WriteFile(path, []byte("guardado"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		e := New()
 		e.Path = path
-		e.SetText("vieja")
+		e.SetText("cambios locales")
 		if err := e.WriteSwap(); err != nil {
 			t.Fatal(err)
 		}
-		touchLater(t, path) // the document is now newer than its own stale swap
+		touchLater(t, path) // another program wrote the document afterwards
+
+		content, ok := e.PendingSwap()
+		if !ok || content != "cambios locales" {
+			t.Errorf("PendingSwap = %q, %v, want the swap content and true", content, ok)
+		}
+	})
+
+	t.Run("a swap that matches the document is removed", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "nota.md")
+		if err := os.WriteFile(path, []byte("uno\r\ndos"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		e := New()
+		if err := e.Load(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.WriteSwap(); err != nil {
+			t.Fatal(err)
+		}
 
 		if _, ok := e.PendingSwap(); ok {
-			t.Error("a stale swap was offered as pending")
+			t.Error("a swap identical to the document was offered")
 		}
 		if _, err := os.Stat(e.swapPath()); !errors.Is(err, os.ErrNotExist) {
-			t.Error("the stale swap was not removed")
+			t.Error("a swap with nothing to recover was not removed")
 		}
 	})
 
@@ -752,7 +1025,7 @@ func TestSaveAsRemovesTheOldNamesSwap(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := os.Stat(filepath.Join(dir, ".viejo.md.swp")); err == nil {
+	if _, err := os.Stat(filepath.Join(dir, ".viejo.md.jw.swp")); err == nil {
 		t.Error("the old name's swap survived Save As")
 	}
 }
@@ -774,7 +1047,7 @@ func TestFailedSaveAsKeepsTheOldSwap(t *testing.T) {
 		t.Fatal("expected the save into a missing directory to fail")
 	}
 
-	if _, err := os.Stat(filepath.Join(dir, ".viejo.md.swp")); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, ".viejo.md.jw.swp")); err != nil {
 		t.Errorf("the swap of the document still in place is gone: %v", err)
 	}
 }

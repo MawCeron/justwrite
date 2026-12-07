@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MawCeron/justwrite/internal/editor"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -466,6 +467,32 @@ func TestConflictOverwriteKeepsLocalEdits(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(path); string(b) != "original editado" {
 		t.Errorf("file = %q, want the local edits written through", b)
+	}
+}
+
+// Choosing save-as from the conflict panel and accepting the prefilled name
+// is a save onto the same file, so it must hit the conflict again instead of
+// writing over the external change.
+func TestConflictSaveAsOntoTheSameFileKeepsTheExternalChange(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nota.md")
+	if err := os.WriteFile(path, []byte("original"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := touchExternally(t, testApp(t), path, "changed elsewhere")
+	a = typeRunes(a, " editado")
+	a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlS})
+
+	a, _ = press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	if a.mode != ModeSaveAs {
+		t.Fatalf("mode = %v, want ModeSaveAs", a.mode)
+	}
+	a, _ = press(a, tea.KeyMsg{Type: tea.KeyEnter})
+
+	if a.mode != ModeConflict {
+		t.Errorf("mode = %v, want ModeConflict", a.mode)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "changed elsewhere" {
+		t.Errorf("file = %q, want the external change left alone", b)
 	}
 }
 
@@ -969,7 +996,7 @@ func TestAutosaveTickWritesSwapWhenModified(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewApp: %v", err)
 	}
-	swap := filepath.Join(filepath.Dir(path), ".draft.md.swp")
+	swap := filepath.Join(filepath.Dir(path), ".draft.md.jw.swp")
 
 	m, _ := a.Update(autosaveTick{})
 	a = m.(App)
@@ -985,8 +1012,8 @@ func TestAutosaveTickWritesSwapWhenModified(t *testing.T) {
 	if err != nil {
 		t.Fatalf("swap file: %v", err)
 	}
-	if string(b) != "hola mundo" {
-		t.Errorf("swap content = %q, want %q", b, "hola mundo")
+	if !strings.HasPrefix(string(b), "justwrite-swap ") || !strings.HasSuffix(string(b), "\nhola mundo") {
+		t.Errorf("swap = %q, want %q behind justwrite's header", b, "hola mundo")
 	}
 }
 
@@ -1003,8 +1030,11 @@ func TestOpeningADocumentWithANewerSwapOffersRecovery(t *testing.T) {
 		if err := os.WriteFile(path, []byte("en disco"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		swap = filepath.Join(dir, ".draft.md.swp")
-		if err := os.WriteFile(swap, []byte("autosalvado"), 0o644); err != nil {
+		swap = filepath.Join(dir, ".draft.md.jw.swp")
+		writer := editor.New()
+		writer.Path = path
+		writer.SetText("autosalvado")
+		if err := writer.WriteSwap(); err != nil {
 			t.Fatal(err)
 		}
 		future := time.Now().Add(time.Second)
@@ -1034,22 +1064,158 @@ func TestOpeningADocumentWithANewerSwapOffersRecovery(t *testing.T) {
 		}
 	})
 
-	t.Run("n keeps the disk version and drops the swap", func(t *testing.T) {
-		path, swap := setup(t)
-		a, err := NewApp(path)
-		if err != nil {
-			t.Fatalf("NewApp: %v", err)
-		}
+	for _, key := range []tea.KeyMsg{
+		{Type: tea.KeyRunes, Runes: []rune{'n'}},
+		{Type: tea.KeyEsc},
+	} {
+		t.Run(key.String()+" leaves it for the next start", func(t *testing.T) {
+			path, _ := setup(t)
+			a, err := NewApp(path)
+			if err != nil {
+				t.Fatalf("NewApp: %v", err)
+			}
 
-		a, _ = press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+			a, _ = press(a, key)
+			if a.ed.Text() != "en disco" {
+				t.Errorf("Text() = %q, want the disk content untouched", a.ed.Text())
+			}
+			// What gets typed now autosaves without touching the swap left
+			// for later.
+			a = typeRunes(a, " y más")
+			m, _ := a.Update(autosaveTick{})
+			a = m.(App)
 
-		if a.ed.Text() != "en disco" {
-			t.Errorf("Text() = %q, want the disk content untouched", a.ed.Text())
-		}
-		if _, err := os.Stat(swap); !os.IsNotExist(err) {
-			t.Error("declining recovery should have removed the swap")
-		}
-	})
+			next, err := NewApp(path)
+			if err != nil {
+				t.Fatalf("NewApp: %v", err)
+			}
+			if next.mode != ModeConfirm {
+				t.Fatalf("mode on the next start = %v, want ModeConfirm", next.mode)
+			}
+			// The newest swap comes first: this session's. Recover it and
+			// save, and the one left for later is next.
+			next, _ = press(next, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+			if next.ed.Text() != "en disco y más" {
+				t.Fatalf("first offered %q, want this session's edits", next.ed.Text())
+			}
+			next, _ = press(next, tea.KeyMsg{Type: tea.KeyCtrlS})
+			next, err = NewApp(path)
+			if err != nil {
+				t.Fatalf("NewApp: %v", err)
+			}
+			next, _ = press(next, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+			if next.ed.Text() != "autosalvado" {
+				t.Errorf("recovered %q, want the swap left for later", next.ed.Text())
+			}
+		})
+	}
+}
+
+// d is the one answer that deletes the swap, and the panel says so.
+func TestDiscardingRecoveryDeletesTheSwap(t *testing.T) {
+	cfgDir := t.TempDir()
+	userConfigDir = func() (string, error) { return cfgDir, nil }
+	path := filepath.Join(t.TempDir(), "draft.md")
+	if err := os.WriteFile(path, []byte("en disco"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writer := editor.New()
+	writer.Path = path
+	writer.SetText("autosalvado")
+	if err := writer.WriteSwap(); err != nil {
+		t.Fatal(err)
+	}
+
+	a, err := NewApp(path)
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+	a.w, a.h = 80, 24
+	if view := ansi.Strip(a.View()); !strings.Contains(view, "d discard") {
+		t.Errorf("the recovery panel does not offer discard:\n%s", view)
+	}
+	a, _ = press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+
+	if a.mode != ModeWrite || a.ed.Text() != "en disco" {
+		t.Errorf("mode = %v, Text() = %q; want ModeWrite and the disk content", a.mode, a.ed.Text())
+	}
+	if next, _ := NewApp(path); next.mode == ModeConfirm {
+		t.Error("a discarded swap was offered again")
+	}
+}
+
+// d means nothing on an ordinary yes/no question.
+func TestDOnAYesNoQuestionDoesNothing(t *testing.T) {
+	a := testApp(t)
+	a = typeRunes(a, "texto")
+	a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlN})
+	if a.mode != ModeConfirm {
+		t.Fatalf("mode = %v, want ModeConfirm", a.mode)
+	}
+	a, _ = press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	if a.mode != ModeConfirm || a.ed.Text() != "texto" {
+		t.Errorf("mode = %v, Text() = %q; want the question still open", a.mode, a.ed.Text())
+	}
+}
+
+// An unnamed document autosaves too, into justwrite's config directory.
+func TestAutosaveCoversAnUnnamedDocument(t *testing.T) {
+	a := testApp(t)
+	a = typeRunes(a, "sin nombre")
+	m, _ := a.Update(autosaveTick{})
+	a = m.(App)
+
+	dir, err := appFile("unnamed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	swaps, _ := filepath.Glob(filepath.Join(dir, "*.jw.swp"))
+	if len(swaps) != 1 {
+		t.Fatalf("unnamed swaps = %v, want one", swaps)
+	}
+	if b, _ := os.ReadFile(swaps[0]); !strings.HasSuffix(string(b), "\nsin nombre") {
+		t.Errorf("unnamed swap = %q, want the typed text", b)
+	}
+}
+
+// Text typed into an unnamed document survives a crash: the next start offers
+// it, and recovering it asks for a name.
+func TestAnUnnamedDocumentIsRecoveredAfterACrash(t *testing.T) {
+	a := testApp(t)
+	a = typeRunes(a, "sin nombre")
+	m, _ := a.Update(autosaveTick{})
+	a = m.(App)
+
+	// While this session runs its swap is its own, not a crash to recover.
+	if next, _ := NewApp(""); next.mode == ModeConfirm {
+		t.Fatal("a running session's swap was offered")
+	}
+
+	// The process dies without saving: its swap now names a pid that is gone.
+	dir, _ := appFile("unnamed")
+	swaps, _ := filepath.Glob(filepath.Join(dir, "*.jw.swp"))
+	if len(swaps) != 1 {
+		t.Fatalf("unnamed swaps = %v, want one", swaps)
+	}
+	_, rest, _ := strings.Cut(filepath.Base(swaps[0]), "-")
+	if err := os.Rename(swaps[0], filepath.Join(dir, fmt.Sprintf("%d-%s", 1<<30, rest))); err != nil {
+		t.Fatal(err)
+	}
+
+	next, err := NewApp("")
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+	if next.mode != ModeConfirm {
+		t.Fatalf("mode = %v, want the recovery prompt", next.mode)
+	}
+	next, _ = press(next, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	if next.ed.Text() != "sin nombre" || !next.ed.Modified {
+		t.Errorf("Text() = %q, Modified = %v; want the recovered text, unsaved", next.ed.Text(), next.ed.Modified)
+	}
+	if next.mode != ModeSaveAs {
+		t.Errorf("mode = %v, want save-as to name it", next.mode)
+	}
 }
 
 // A save has nothing left to recover from, so it clears the swap it leaves
@@ -1066,7 +1232,7 @@ func TestSavingRemovesTheSwap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewApp: %v", err)
 	}
-	swap := filepath.Join(filepath.Dir(path), ".draft.md.swp")
+	swap := filepath.Join(filepath.Dir(path), ".draft.md.jw.swp")
 
 	a = typeRunes(a, " mundo")
 	if err := a.ed.WriteSwap(); err != nil {
@@ -1094,7 +1260,7 @@ func TestQuittingRemovesTheSwap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewApp: %v", err)
 	}
-	swap := filepath.Join(filepath.Dir(path), ".draft.md.swp")
+	swap := filepath.Join(filepath.Dir(path), ".draft.md.jw.swp")
 
 	a = typeRunes(a, " mundo")
 	if err := a.ed.WriteSwap(); err != nil {
@@ -1140,7 +1306,7 @@ func TestSwitchingDocumentsKeepsTheOldSwap(t *testing.T) {
 	if err := a.ed.WriteSwap(); err != nil {
 		t.Fatal(err)
 	}
-	swap := filepath.Join(dir, ".first.md.swp")
+	swap := filepath.Join(dir, ".first.md.jw.swp")
 
 	a.mode = ModeOpen
 	a.exp.refresh(dir, "second.md")
@@ -1250,7 +1416,7 @@ func TestConflictReloadRemovesTheSwap(t *testing.T) {
 
 	a, _ = press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
 
-	swap := filepath.Join(filepath.Dir(path), ".nota.md.swp")
+	swap := filepath.Join(filepath.Dir(path), ".nota.md.jw.swp")
 	if _, err := os.Stat(swap); err == nil {
 		t.Error("the discarded edits' swap is still on disk")
 	}

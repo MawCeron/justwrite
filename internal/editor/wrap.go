@@ -25,17 +25,40 @@ const TabStop = 4
 // tabWidth is how far a tab at column col runs, to the next tab stop.
 func tabWidth(col int) int { return TabStop - col%TabStop }
 
+// ControlPicture is the visible stand-in the screen shows for a control
+// character, and false for anything else. Written raw, ESC, BEL and the C1
+// controls are instructions to the terminal: a file holding an OSC 52 could
+// set the clipboard just by being opened. The document keeps the character;
+// only the screen swaps it. Tab is not one: the page expands it to spaces.
+func ControlPicture(r rune) (rune, bool) {
+	switch {
+	case r == '\t':
+		return 0, false
+	case r < 0x20:
+		return 0x2400 + r, true // ␀ … ␟, the Control Pictures block
+	case r == 0x7f:
+		return '␡', true
+	case r >= 0x80 && r < 0xa0:
+		return '�', true // C1 controls have no pictures of their own
+	}
+	return 0, false
+}
+
 // clusterWidths is the cells each rune of rs takes, measured by grapheme
 // cluster: the cluster's whole width lands on its first rune and the rest take
 // none, so a ZWJ emoji or a flag is two cells rather than the sum of its parts,
 // and a row can never break inside one. A tab reports zero; it needs the
-// column it lands on, which only the row knows.
+// column it lands on, which only the row knows. A control character is one
+// cell, the width of the picture drawn in its place.
 func clusterWidths(rs []rune) []int {
 	widths := make([]int, len(rs))
 	for s, i := string(rs), 0; s != ""; {
 		var cluster string
 		var w int
 		cluster, s, w, _ = uniseg.FirstGraphemeClusterInString(s, -1)
+		if _, ok := ControlPicture(rs[i]); ok {
+			w = 1
+		}
 		widths[i] = w
 		i += utf8.RuneCountInString(cluster)
 	}

@@ -32,10 +32,13 @@ const (
 // confirmation is a question whose yes answer throws something away. no is
 // optional — most confirmations just cancel back to ModeWrite on a decline,
 // but recovering a swap has its own cleanup to do when the answer is no.
+// discard, when set, is a third answer on d, and makes the panel name the
+// three as recover, later and discard.
 type confirmation struct {
 	message string
 	yes     func(*App) tea.Cmd
 	no      func(*App) tea.Cmd
+	discard func(*App) tea.Cmd
 }
 
 // recoveryConfirm builds the "recover autosaved changes?" prompt for a
@@ -46,17 +49,31 @@ func recoveryConfirm(ed *editor.Editor) (confirmation, bool) {
 	if !ok {
 		return confirmation{}, false
 	}
-	return confirmation{
+	c := confirmation{
 		message: "recover autosaved changes?",
 		yes: func(a *App) tea.Cmd {
 			a.ed.RecoverSwap(content)
 			return nil
 		},
 		no: func(a *App) tea.Cmd {
-			a.ed.RemoveSwap() // declined — nothing left worth keeping it for
+			a.ed.SetSwapAside() // not now: offered again next time
 			return nil
 		},
-	}, true
+		discard: func(a *App) tea.Cmd {
+			a.ed.DiscardSwap() // the only answer that deletes it
+			return nil
+		},
+	}
+	if ed.Path == "" {
+		// From a session that ended before the document had a name: recover
+		// it and ask for one straight away.
+		c.message = "recover an unsaved, unnamed document?"
+		c.yes = func(a *App) tea.Cmd {
+			a.ed.RecoverSwap(content)
+			return a.saveAsDialog()
+		}
+	}
+	return c, true
 }
 
 // clearStatus retires a transient message, identified by the sequence number it
@@ -120,6 +137,9 @@ type App struct {
 
 func NewApp(path string) (App, error) {
 	ed := editor.New()
+	if dir, err := appFile("unnamed"); err == nil {
+		ed.UnnamedSwapDir = dir
+	}
 	st := loadState()
 	mode := ModeWrite
 	var conf confirmation
@@ -134,6 +154,9 @@ func NewApp(path string) (App, error) {
 			conf = c
 			mode = ModeConfirm
 		}
+	} else if c, ok := recoveryConfirm(ed); ok { // an unnamed one, from a crash
+		conf = c
+		mode = ModeConfirm
 	}
 
 	cfg := loadConfig()
@@ -221,8 +244,8 @@ func (a App) update(msg tea.Msg) (App, tea.Cmd) {
 		a.exp.markBinary(msg)
 
 	case autosaveTick:
-		if a.ed.Path != "" && a.ed.Modified {
-			a.ed.WriteSwap()
+		if a.ed.Modified {
+			a.ed.WriteSwap() // an unnamed document's goes to the config directory
 		}
 		return a, tea.Tick(autosaveInterval, func(time.Time) tea.Msg { return msg })
 
@@ -276,7 +299,7 @@ func (a App) windowTitle() string {
 	if a.ed.Modified {
 		name += "*"
 	}
-	return name + " — " + appName
+	return clean(name) + " — " + appName // the terminal obeys what is in a title too
 }
 
 // ─── Writing ─────────────────────────────────────────────────────────────────
@@ -296,6 +319,7 @@ func (a App) keyWrite(msg tea.KeyMsg) (App, tea.Cmd) {
 	case "ctrl+n":
 		return a.confirmed("discard changes?", func(a *App) tea.Cmd {
 			a.recordState()
+			a.ed.RemoveSwap() // discarded on purpose, nothing to recover
 			a.ed.NewDocument()
 			return nil
 		})
@@ -497,6 +521,12 @@ func (a *App) recordState() {
 
 func (a *App) saveTo(path string) tea.Cmd {
 	if err := a.ed.SaveAs(path); err != nil {
+		if errors.Is(err, editor.ErrExternalChange) {
+			// Save-as onto the open file is a save, and it hit the same
+			// conflict ctrl+s would: ask again rather than write through.
+			a.mode = ModeConflict
+			return nil
+		}
 		return a.failed(err)
 	}
 	a.mode = ModeWrite
@@ -556,8 +586,10 @@ func (a *App) openDialog() tea.Cmd {
 func (a *App) saveAsDialog() tea.Cmd {
 	sniff := a.exp.refresh(a.startDir(), "")
 	suggested := ""
-	if a.ed.Path != "" {
-		suggested = filepath.Base(a.ed.Path)
+	// A name holding control characters is left out rather than cleaned: the
+	// field shows its value raw, and a cleaned one would save somewhere else.
+	if base := filepath.Base(a.ed.Path); a.ed.Path != "" && clean(base) == base {
+		suggested = base
 	}
 	a.name.SetValue(suggested)
 	a.name.CursorEnd()
@@ -738,6 +770,14 @@ func (a App) keyConfirm(msg tea.KeyMsg) (App, tea.Cmd) {
 		if action == nil {
 			return a, nil
 		}
+		return a, action(&a)
+	case "d", "D":
+		action := a.confirm.discard
+		if action == nil {
+			return a, nil // not a question with a third answer
+		}
+		a.confirm = confirmation{}
+		a.mode = ModeWrite
 		return a, action(&a)
 	case "n", "N", "esc":
 		action := a.confirm.no

@@ -2,12 +2,18 @@ package editor
 
 import (
 	"bytes"
+	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"io/fs"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -28,19 +34,70 @@ var ErrExternalChange = errors.New("the file on disk has changed since it was op
 // such byte into U+FFFD and the next save would write that over the original.
 var ErrNotUTF8 = errors.New("the file is not valid UTF-8, so opening it would corrupt it on save")
 
+// ErrNotRegular means path is a pipe, a device, a socket or a folder. Reading
+// a FIFO blocks until something writes to it, and /dev/zero never ends.
+var ErrNotRegular = errors.New("not a regular file")
+
+// ErrBinary means the file holds NUL bytes: a binary, or UTF-16 text, neither
+// of which the editor can open without mangling it on save.
+var ErrBinary = errors.New("the file holds NUL bytes, so it is not plain text")
+
+// maxFileSize is the most Load or the swap read will take in. The buffer holds
+// runes, so this costs up to four times as much in memory.
+// ponytail: fixed cap, make it configurable if someone edits bigger texts.
+const maxFileSize = 16 << 20
+
+// ErrTooLarge means the file is over maxFileSize.
+var ErrTooLarge = errors.New("the file is larger than " + strconv.Itoa(maxFileSize>>20) + " MiB")
+
+// readText reads path as text, refusing anything that is not a regular file
+// of valid UTF-8 within maxFileSize. The type is checked before the open,
+// since opening a FIFO is what blocks.
+func readText(path string) ([]byte, error) {
+	info, err := os.Stat(path) // follows symlinks, so a link to a file is fine
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, ErrNotRegular
+	}
+	if info.Size() > maxFileSize {
+		return nil, ErrTooLarge
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	// The size can grow between the Stat and the read; the limit still holds.
+	b, err := io.ReadAll(io.LimitReader(f, maxFileSize+1))
+	switch {
+	case err != nil:
+		return nil, err
+	case len(b) > maxFileSize:
+		return nil, ErrTooLarge
+	case bytes.IndexByte(b, 0) >= 0:
+		return nil, ErrBinary
+	case !utf8.Valid(b):
+		return nil, ErrNotUTF8
+	}
+	return b, nil
+}
+
 // Load reads path into the document. A file that does not exist yet is not an
 // error: the name is kept so ctrl+s saves straight to it, instead of dropping
 // the name and asking again for something the user already typed.
 func (e *Editor) Load(path string) error {
-	b, err := os.ReadFile(path)
+	b, err := readText(path)
+	if err == nil || errors.Is(err, fs.ErrNotExist) {
+		e.offeredSwap, e.recoveredSwap = "", "" // they belonged to the last document
+	}
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		e.SetText("")
 		e.cursor = 0
 	case err != nil:
 		return err
-	case !utf8.Valid(b):
-		return ErrNotUTF8
 	default:
 		text, crlf := normalizeLineEndings(string(b))
 		e.SetText(text)
@@ -117,7 +174,10 @@ func (e *Editor) writeFile() error {
 	// from it.
 	e.CommitPending()
 
-	if err := atomicWrite(e.Path, e.crlfText(), e.modeFor(e.Path)); err != nil {
+	// An existing file keeps its exact mode. A new one is created 0666 and
+	// left to the umask, the way any other program would create it.
+	perm, exists := fileMode(e.Path)
+	if err := atomicWrite(e.Path, e.crlfText(), perm, exists); err != nil {
 		return err
 	}
 	e.saved = e.currentSeq()
@@ -127,13 +187,13 @@ func (e *Editor) writeFile() error {
 	return nil
 }
 
-// modeFor is path's current permission bits, or a sane default for a path
-// that does not exist yet.
-func (e *Editor) modeFor(path string) os.FileMode {
+// fileMode is path's current permission bits, or 0666 (for the umask to trim)
+// when there is nothing at path yet.
+func fileMode(path string) (perm os.FileMode, exists bool) {
 	if info, err := os.Stat(path); err == nil {
-		return info.Mode().Perm()
+		return info.Mode().Perm(), true
 	}
-	return 0o644
+	return 0o666, false
 }
 
 // crlfText is the buffer's text, restored to CRLF first if that is what the
@@ -149,12 +209,16 @@ func (e *Editor) crlfText() string {
 // atomicWrite writes text to path through a temp file in the same directory,
 // synced before the rename that puts it in place — an interrupted or failed
 // write can never leave a half-written file where the finished one was.
-func atomicWrite(path, text string, mode os.FileMode) error {
+//
+// The temp is created with perm, so the umask applies to it. exact sets perm
+// as is afterwards instead, for a mode that has to survive the umask: an
+// existing file's own, or a swap's 0600.
+func atomicWrite(path, text string, perm os.FileMode, exact bool) error {
 	// Rename replaces whatever is at path, so a symlink would be swapped for a
 	// regular file; write through to what it points at instead.
 	path = followLinks(path)
 	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
+	tmp, err := createTemp(dir, filepath.Base(path), perm)
 	if err != nil {
 		return err
 	}
@@ -164,10 +228,12 @@ func atomicWrite(path, text string, mode os.FileMode) error {
 		os.Remove(tmpPath)
 		return err
 	}
-	if err := tmp.Chmod(mode); err != nil {
-		tmp.Close()
-		os.Remove(tmpPath)
-		return err
+	if exact {
+		if err := tmp.Chmod(perm); err != nil {
+			tmp.Close()
+			os.Remove(tmpPath)
+			return err
+		}
 	}
 	if err := tmp.Sync(); err != nil {
 		tmp.Close()
@@ -184,6 +250,20 @@ func atomicWrite(path, text string, mode os.FileMode) error {
 	}
 	syncDir(dir)
 	return nil
+}
+
+// createTemp is os.CreateTemp with a mode of the caller's choosing:
+// os.CreateTemp always creates 0600, which a later Chmod could only replace
+// with a mode the umask never saw.
+func createTemp(dir, base string, perm os.FileMode) (*os.File, error) {
+	for range 100 {
+		name := filepath.Join(dir, base+"."+strconv.FormatUint(rand.Uint64(), 36)+".tmp")
+		f, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, perm)
+		if !errors.Is(err, fs.ErrExist) {
+			return f, err
+		}
+	}
+	return nil, &fs.PathError{Op: "createtemp", Path: filepath.Join(dir, base+".*.tmp"), Err: fs.ErrExist}
 }
 
 // followLinks is the file path ends up at once any symlinks are followed,
@@ -222,22 +302,41 @@ func syncDir(dir string) {
 // SaveAs names the document and saves it. The name only sticks if the write
 // succeeded, so a failed save leaves the document exactly as it was.
 //
-// This skips the ErrExternalChange check: naming a document is a deliberate
-// choice already confirmed at the dialog (overwriting an existing file there
-// asks first), not the silent ctrl+s Save guards against.
+// Naming a different file skips the ErrExternalChange check: that is a
+// deliberate choice already confirmed at the dialog (overwriting an existing
+// file there asks first). Naming the file that is already open is just a save
+// though, so it goes through Save and its check: accepting the prefilled name
+// in the dialog must not write over a change made on disk.
 func (e *Editor) SaveAs(path string) error {
-	previous := e.Path
+	if e.Path != "" && sameFile(path, e.Path) {
+		return e.Save()
+	}
+	previous, previousSwap := e.Path, e.swapPath()
 	e.Path = path
 	if err := e.writeFile(); err != nil {
 		e.Path = previous
 		return err
 	}
-	// The old name's autosaved copy is of text that now lives under the new
-	// one; left behind, opening the old file would offer to recover it.
-	if previous != "" && swapFor(previous) != swapFor(path) {
-		os.Remove(swapFor(previous))
+	// The old name's autosaved copy, or the unnamed one's, is of text that now
+	// lives under the new name; left behind, it would be offered for recovery.
+	if previousSwap != e.swapPath() {
+		removeSwapAt(previousSwap)
 	}
 	return nil
+}
+
+// sameFile reports whether a and b name the same file: the same inode when
+// both exist (so a link or another spelling of the path counts), the same
+// absolute path otherwise.
+func sameFile(a, b string) bool {
+	ia, errA := os.Stat(a)
+	ib, errB := os.Stat(b)
+	if errA == nil && errB == nil {
+		return os.SameFile(ia, ib)
+	}
+	absA, errA := filepath.Abs(a)
+	absB, errB := filepath.Abs(b)
+	return errA == nil && errB == nil && absA == absB
 }
 
 // ─── Autosave ────────────────────────────────────────────────────────────────
@@ -246,14 +345,27 @@ func (e *Editor) SaveAs(path string) error {
 // so it stays out of the open dialog's listing by default the same way any
 // other hidden file does. Empty for an unnamed document — there is no
 // "beside" for it to live.
-func (e *Editor) swapPath() string { return swapFor(e.Path) }
+//
+// An unnamed document's swap is in UnnamedSwapDir instead, named for this
+// process and editor so another justwrite running at the same time never
+// takes it for its own or for a crashed session's.
+func (e *Editor) swapPath() string {
+	if e.Path != "" || e.UnnamedSwapDir == "" {
+		return swapFor(e.Path)
+	}
+	if e.sessionSwap == "" {
+		e.sessionSwap = strconv.Itoa(os.Getpid()) + "-" + strconv.FormatInt(time.Now().UnixNano(), 10) + ".jw.swp"
+	}
+	return filepath.Join(e.UnnamedSwapDir, e.sessionSwap)
+}
 
-// swapFor is the swap file for the document at path.
+// swapFor is the swap file for the document at path. Not Vim's .name.swp:
+// that one would be offered as recovered text and deleted on every save.
 func swapFor(path string) string {
 	if path == "" {
 		return ""
 	}
-	return filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".swp")
+	return filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".jw.swp")
 }
 
 // WriteSwap writes the buffer's current content to the swap file, the same
@@ -265,15 +377,138 @@ func (e *Editor) WriteSwap() error {
 	if sp == "" {
 		return nil
 	}
-	return atomicWrite(sp, e.crlfText(), e.modeFor(e.Path))
+	if e.Path == "" {
+		if err := os.MkdirAll(e.UnnamedSwapDir, 0o700); err != nil {
+			return err
+		}
+	}
+	// Private whatever the umask or the document's own mode: it is an
+	// unsaved draft, and it sits in a directory others may be able to read.
+	return atomicWrite(sp, encodeSwap(e.crlfText()), 0o600, true)
+}
+
+// swapMagic opens every swap justwrite writes, with the format's version.
+const swapMagic = "justwrite-swap 1 "
+
+// encodeSwap is body behind a header line: swapMagic and the body's SHA-256.
+// Reading checks both, so a file that only has the swap's name (another
+// program's, a truncated copy) is never taken for an autosave.
+func encodeSwap(body string) string {
+	sum := sha256.Sum256([]byte(body))
+	return swapMagic + hex.EncodeToString(sum[:]) + "\n" + body
+}
+
+// decodeSwap is encodeSwap's body, and false for anything it did not write.
+func decodeSwap(b []byte) (string, bool) {
+	rest, ok := bytes.CutPrefix(b, []byte(swapMagic))
+	if !ok {
+		return "", false
+	}
+	sum, body, ok := bytes.Cut(rest, []byte("\n"))
+	if !ok {
+		return "", false
+	}
+	want := sha256.Sum256(body)
+	if string(sum) != hex.EncodeToString(want[:]) {
+		return "", false
+	}
+	return string(body), true
 }
 
 // RemoveSwap deletes the swap file, once it is no longer needed: a clean
 // save or a clean quit. A missing swap, or an unnamed document with no swap
 // to have, is not an error.
 func (e *Editor) RemoveSwap() error {
-	sp := e.swapPath()
-	if sp == "" {
+	if e.recoveredSwap != "" {
+		removeSwapAt(e.recoveredSwap)
+		e.recoveredSwap = ""
+	}
+	return removeSwapAt(e.swapPath())
+}
+
+// SetSwapAside keeps the offered swap for a later session instead of
+// recovering it now. The live swap is renamed out of autosave's way, so the
+// edits made from here on cannot write over it; one already set aside stays
+// where it is.
+func (e *Editor) SetSwapAside() error {
+	sp := e.offeredSwap
+	e.offeredSwap = ""
+	if sp == "" || sp != e.swapPath() {
+		return nil
+	}
+	return os.Rename(sp, sp+"."+strconv.FormatInt(time.Now().UnixNano(), 10))
+}
+
+// DiscardSwap deletes the offered swap: the explicit "discard" answer, and
+// the only way a swap with something to recover is ever deleted.
+func (e *Editor) DiscardSwap() error {
+	sp := e.offeredSwap
+	e.offeredSwap = ""
+	return removeSwapAt(sp)
+}
+
+// orphanSwaps is every unnamed swap in dir whose process is no longer running,
+// newest first: the sessions that crashed or were killed before naming their
+// document. A running justwrite's own swap is never among them.
+func orphanSwaps(dir string) []string {
+	if dir == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	type orphan struct {
+		path  string
+		stamp int64
+	}
+	var found []orphan
+	for _, en := range entries {
+		// <pid>-<UnixNano>.jw.swp, as swapPath names them.
+		rest, ok := strings.CutSuffix(en.Name(), ".jw.swp")
+		pidText, stampText, ok2 := strings.Cut(rest, "-")
+		pid, err1 := strconv.Atoi(pidText)
+		stamp, err2 := strconv.ParseInt(stampText, 10, 64)
+		if !ok || !ok2 || err1 != nil || err2 != nil || pid == os.Getpid() || processAlive(pid) {
+			continue
+		}
+		found = append(found, orphan{filepath.Join(dir, en.Name()), stamp})
+	}
+	slices.SortFunc(found, func(a, b orphan) int { return cmp.Compare(b.stamp, a.stamp) })
+	out := make([]string, len(found))
+	for i, o := range found {
+		out[i] = o.path
+	}
+	return out
+}
+
+// asideSwaps is every swap SetSwapAside left for the document at path, newest
+// first: the live swap's name plus a numeric stamp.
+func asideSwaps(path string) []string {
+	live := swapFor(path)
+	dir, prefix := filepath.Dir(live), filepath.Base(live)+"."
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, en := range entries {
+		stamp, ok := strings.CutPrefix(en.Name(), prefix)
+		if ok && stamp != "" && strings.Trim(stamp, "0123456789") == "" {
+			out = append(out, filepath.Join(dir, en.Name()))
+		}
+	}
+	// Stamps are UnixNano, all the same length for centuries, so the
+	// names sort by age.
+	slices.Sort(out)
+	slices.Reverse(out)
+	return out
+}
+
+// removeSwapAt deletes the swap at sp, but only one justwrite wrote: whatever
+// else sits at that name is someone else's, and may be the only copy of it.
+func removeSwapAt(sp string) error {
+	if sp == "" || !isOwnSwap(sp) {
 		return nil
 	}
 	if err := os.Remove(sp); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -282,29 +517,64 @@ func (e *Editor) RemoveSwap() error {
 	return nil
 }
 
-// PendingSwap reports the swap's content, if one exists beside Path and is
-// newer than the document itself — evidence of an autosave that never made
-// it into a real save. A swap that is not newer is stale rather than
-// pending: some later, real save already superseded whatever it held, and it
-// is removed here rather than left to linger forever.
+// isOwnSwap reports whether sp is a regular file that starts with swapMagic.
+// Lstat, so a FIFO is never opened and a link is never followed.
+func isOwnSwap(sp string) bool {
+	info, err := os.Lstat(sp)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	f, err := os.Open(sp)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	head := make([]byte, len(swapMagic))
+	_, err = io.ReadFull(f, head)
+	return err == nil && string(head) == swapMagic
+}
+
+// PendingSwap reports the swap's content, if justwrite wrote one beside Path
+// and it holds something the document does not. Contents are compared, not
+// times: the document can be newer than its swap (another program wrote it,
+// a clock skewed, a filesystem kept coarse times) and the swap still be the
+// only copy of the local edits. A swap that matches the document has nothing
+// left to recover and is removed.
+//
+// The live swap is looked at first, then any set aside, newest first; the
+// first with something to recover is the one reported. An unnamed document
+// looks instead at the unnamed swaps left by sessions that are gone.
 func (e *Editor) PendingSwap() (content string, ok bool) {
-	sp := e.swapPath()
-	if sp == "" {
-		return "", false
+	candidates := orphanSwaps(e.UnnamedSwapDir)
+	if e.Path != "" {
+		candidates = append([]string{e.swapPath()}, asideSwaps(e.Path)...)
 	}
-	swapInfo, err := os.Stat(sp)
+	for _, sp := range candidates {
+		if text, ok := e.swapPendingAt(sp); ok {
+			e.offeredSwap = sp
+			return text, true
+		}
+	}
+	return "", false
+}
+
+// swapPendingAt is PendingSwap for the one swap at sp.
+func (e *Editor) swapPendingAt(sp string) (string, bool) {
+	b, err := readText(sp)
 	if err != nil {
 		return "", false
 	}
-	if docInfo, err := os.Stat(e.Path); err == nil && !swapInfo.ModTime().After(docInfo.ModTime()) {
-		os.Remove(sp)
+	body, ok := decodeSwap(b)
+	if !ok {
 		return "", false
 	}
-	b, err := os.ReadFile(sp)
-	if err != nil {
-		return "", false
+	text, _ := normalizeLineEndings(body)
+	if doc, err := readText(e.Path); err == nil {
+		if onDisk, _ := normalizeLineEndings(string(doc)); onDisk == text {
+			removeSwapAt(sp)
+			return "", false
+		}
 	}
-	text, _ := normalizeLineEndings(string(b))
 	return text, true
 }
 
@@ -320,6 +590,7 @@ func (e *Editor) RecoverSwap(content string) {
 	e.Modified = true
 	e.saved = unsaved // no undo depth is the recovered text's, only a real save
 	e.refreshLoadedStat()
+	e.recoveredSwap, e.offeredSwap = e.offeredSwap, ""
 }
 
 // IsBinary reports whether a file looks like something other than text, using
