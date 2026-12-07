@@ -7,6 +7,36 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-07
+
+### Changed
+
+- The autosave copy is now `.name.jw.swp`, so it no longer collides with
+  Vim's `.name.swp`. justwrite never offers or deletes a file it did not
+  write.
+- The recovery prompt has three answers: `y` recovers, `n` or `Esc` leaves
+  the copy for later, and only `d` deletes it.
+
+### Fixed
+
+- A document that was never named is autosaved too, and starting justwrite
+  without a file after a crash offers to recover it.
+- The autosave copy is no longer deleted because the document looks newer
+  than it; it is only removed when it matches the document.
+- Save as onto the open file after a conflict no longer overwrites the
+  change made on disk.
+- Opening a named pipe or device no longer hangs, and files over 16 MiB or
+  holding NUL bytes (binaries, UTF-16 text) are refused instead of being
+  corrupted on save.
+
+### Security
+
+- Control characters in a file, a file name or an error are shown as visible
+  symbols instead of reaching the terminal, so opening a file can no longer
+  set the clipboard, change the title or clear the screen.
+- New documents follow the umask, and autosave copies are always private
+  (0600).
+
 ## [1.0.1] - 2026-11-02
 
 ### Fixed
@@ -143,7 +173,8 @@ First release.
 - Packages for Linux, macOS and Windows, x86-64 and ARM: `.deb`, `.rpm`,
   `.tar.gz`, `.zip`.
 
-[Unreleased]: https://github.com/MawCeron/justwrite/compare/v1.0.1...develop
+[Unreleased]: https://github.com/MawCeron/justwrite/compare/v1.0.2...develop
+[1.0.2]: https://github.com/MawCeron/justwrite/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/MawCeron/justwrite/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/MawCeron/justwrite/compare/v0.2.0...v1.0.0
 [0.2.0]: https://github.com/MawCeron/justwrite/compare/v0.1.3...v0.2.0
