@@ -744,24 +744,43 @@ func TestPendingSwap(t *testing.T) {
 		}
 	})
 
-	t.Run("a swap no newer than the document is stale and removed", func(t *testing.T) {
+	t.Run("a swap older than the document is still offered", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "nota.md")
 		if err := os.WriteFile(path, []byte("guardado"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		e := New()
 		e.Path = path
-		e.SetText("vieja")
+		e.SetText("cambios locales")
 		if err := e.WriteSwap(); err != nil {
 			t.Fatal(err)
 		}
-		touchLater(t, path) // the document is now newer than its own stale swap
+		touchLater(t, path) // another program wrote the document afterwards
+
+		content, ok := e.PendingSwap()
+		if !ok || content != "cambios locales" {
+			t.Errorf("PendingSwap = %q, %v, want the swap content and true", content, ok)
+		}
+	})
+
+	t.Run("a swap that matches the document is removed", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "nota.md")
+		if err := os.WriteFile(path, []byte("uno\r\ndos"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		e := New()
+		if err := e.Load(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.WriteSwap(); err != nil {
+			t.Fatal(err)
+		}
 
 		if _, ok := e.PendingSwap(); ok {
-			t.Error("a stale swap was offered as pending")
+			t.Error("a swap identical to the document was offered")
 		}
 		if _, err := os.Stat(e.swapPath()); !errors.Is(err, os.ErrNotExist) {
-			t.Error("the stale swap was not removed")
+			t.Error("a swap with nothing to recover was not removed")
 		}
 	})
 

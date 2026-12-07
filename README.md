@@ -195,7 +195,7 @@ intact rather than a half-written file.
 **Unsaved changes survive a crash.** Every few seconds, and only while there
 is something unsaved, justwrite writes a hidden `.name.jw.swp` file beside the
 document — the same atomic write a real save uses. A clean save or a clean
-quit removes it; if it is ever still there and newer than the document the
+quit removes it; if it is ever still there and differs from the document the
 next time it opens, justwrite offers to recover it.
 
 **Saving follows symlinks.** A document opened through a link is written to

@@ -429,22 +429,15 @@ func isOwnSwap(sp string) bool {
 	return err == nil && string(head) == swapMagic
 }
 
-// PendingSwap reports the swap's content, if one exists beside Path and is
-// newer than the document itself — evidence of an autosave that never made
-// it into a real save. A swap that is not newer is stale rather than
-// pending: some later, real save already superseded whatever it held, and it
-// is removed here rather than left to linger forever.
+// PendingSwap reports the swap's content, if justwrite wrote one beside Path
+// and it holds something the document does not. Contents are compared, not
+// times: the document can be newer than its swap (another program wrote it,
+// a clock skewed, a filesystem kept coarse times) and the swap still be the
+// only copy of the local edits. A swap that matches the document has nothing
+// left to recover and is removed.
 func (e *Editor) PendingSwap() (content string, ok bool) {
 	sp := e.swapPath()
 	if sp == "" {
-		return "", false
-	}
-	swapInfo, err := os.Stat(sp)
-	if err != nil {
-		return "", false
-	}
-	if docInfo, err := os.Stat(e.Path); err == nil && !swapInfo.ModTime().After(docInfo.ModTime()) {
-		removeSwapAt(sp)
 		return "", false
 	}
 	b, err := readText(sp)
@@ -456,6 +449,12 @@ func (e *Editor) PendingSwap() (content string, ok bool) {
 		return "", false
 	}
 	text, _ := normalizeLineEndings(body)
+	if doc, err := readText(e.Path); err == nil {
+		if onDisk, _ := normalizeLineEndings(string(doc)); onDisk == text {
+			removeSwapAt(sp)
+			return "", false
+		}
+	}
 	return text, true
 }
 
