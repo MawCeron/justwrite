@@ -38,6 +38,12 @@ var ErrNotUTF8 = errors.New("the file is not valid UTF-8, so opening it would co
 // a FIFO blocks until something writes to it, and /dev/zero never ends.
 var ErrNotRegular = errors.New("not a regular file")
 
+// ErrSwapIsSymlink is WriteSwap refusing a swap path that is a symlink.
+// Following it, the way a save follows a link to the document, would let
+// whoever can write the document's directory send the autosave, and the
+// unsaved draft in it, to any file the user can write.
+var ErrSwapIsSymlink = errors.New("the swap file is a symlink")
+
 // ErrBinary means the file holds NUL bytes: a binary, or UTF-16 text, neither
 // of which the editor can open without mangling it on save.
 var ErrBinary = errors.New("the file holds NUL bytes, so it is not plain text")
@@ -216,7 +222,12 @@ func (e *Editor) crlfText() string {
 func atomicWrite(path, text string, perm os.FileMode, exact bool) error {
 	// Rename replaces whatever is at path, so a symlink would be swapped for a
 	// regular file; write through to what it points at instead.
-	path = followLinks(path)
+	return writeAtomic(followLinks(path), text, perm, exact)
+}
+
+// writeAtomic is atomicWrite without following symlinks: whatever is at path,
+// a link included, is replaced by the rename.
+func writeAtomic(path, text string, perm os.FileMode, exact bool) error {
 	dir := filepath.Dir(path)
 	tmp, err := createTemp(dir, filepath.Base(path), perm)
 	if err != nil {
@@ -382,9 +393,14 @@ func (e *Editor) WriteSwap() error {
 			return err
 		}
 	}
+	if info, err := os.Lstat(sp); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return &fs.PathError{Op: "writeswap", Path: sp, Err: ErrSwapIsSymlink}
+	}
 	// Private whatever the umask or the document's own mode: it is an
 	// unsaved draft, and it sits in a directory others may be able to read.
-	return atomicWrite(sp, encodeSwap(e.crlfText()), 0o600, true)
+	// Not through atomicWrite: a link planted after the check above is then
+	// replaced by the rename, never written through.
+	return writeAtomic(sp, encodeSwap(e.crlfText()), 0o600, true)
 }
 
 // swapMagic opens every swap justwrite writes, with the format's version.
