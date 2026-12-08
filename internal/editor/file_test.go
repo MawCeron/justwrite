@@ -1082,6 +1082,62 @@ func TestSaveWritesThroughASymlink(t *testing.T) {
 	}
 }
 
+// A swap that is a symlink is refused rather than followed: whoever can write
+// the document's directory could otherwise point it at another file and have
+// autosave overwrite that file with the draft.
+func TestWriteSwapRefusesASymlink(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "nota.md")
+	victim := filepath.Join(dir, "victima.txt")
+	if err := os.WriteFile(victim, []byte("intacto"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e := New()
+	e.Path = path
+	e.SetText("borrador")
+	if err := os.Symlink(victim, e.swapPath()); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+
+	if err := e.WriteSwap(); !errors.Is(err, ErrSwapIsSymlink) {
+		t.Errorf("WriteSwap = %v, want ErrSwapIsSymlink", err)
+	}
+	if b, _ := os.ReadFile(victim); string(b) != "intacto" {
+		t.Errorf("the symlink's target holds %q, want it untouched", b)
+	}
+	if info, err := os.Lstat(e.swapPath()); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("the symlink is gone: %v, %v", info, err)
+	}
+}
+
+// Past the check, the swap is still never written through a link: one
+// planted between the check and the rename is replaced, not followed.
+func TestSwapWriteReplacesALinkInsteadOfFollowingIt(t *testing.T) {
+	dir := t.TempDir()
+	victim := filepath.Join(dir, "victima.txt")
+	sp := filepath.Join(dir, ".nota.md.jw.swp")
+	if err := os.WriteFile(victim, []byte("intacto"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, sp); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+
+	if err := writeAtomic(sp, encodeSwap("borrador"), 0o600, true); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(victim); string(b) != "intacto" {
+		t.Errorf("the link's target holds %q, want it untouched", b)
+	}
+	info, err := os.Lstat(sp)
+	if err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("the swap is not a regular file: %v, %v", info, err)
+	}
+	if b, _ := os.ReadFile(sp); string(b) != encodeSwap("borrador") {
+		t.Errorf("the swap holds %q", b)
+	}
+}
+
 // The swap is normalised to LF on its way back in, so the recovered buffer has
 // to keep the line endings the document was loaded with, or the next save
 // rewrites every line of a CRLF file.
