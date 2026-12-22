@@ -183,6 +183,37 @@ func TestSaveRefusesAfterAnExternalChange(t *testing.T) {
 
 // The ordinary path — open a file, edit it, save it, nothing else touches it
 // — must not be affected by the guard against everything else.
+// touch -r, a sync client or a coarse filesystem can keep the mtime while the
+// content changes; same size too, here. Save still sees the change.
+func TestSaveSeesAChangeThatKeptTheMtimeAndSize(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nota.md")
+	if err := os.WriteFile(path, []byte("original"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e := New()
+	if err := e.Load(path); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("ORIGINAL"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	e.InsertString(" editado")
+
+	if err := e.Save(); !errors.Is(err, ErrExternalChange) {
+		t.Fatalf("Save = %v, want ErrExternalChange", err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "ORIGINAL" {
+		t.Errorf("file = %q, want the external change left alone", b)
+	}
+}
+
 func TestSaveSucceedsWithoutAnExternalChange(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nota.md")
 	if err := os.WriteFile(path, []byte("original"), 0o644); err != nil {

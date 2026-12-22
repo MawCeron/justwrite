@@ -122,17 +122,25 @@ func (e *Editor) refreshLoadedStat() {
 		e.loadedModTime = time.Time{}
 		return
 	}
-	e.loadedModTime = info.ModTime()
+	e.loadedModTime, e.loadedSize = info.ModTime(), info.Size()
+	if b, err := os.ReadFile(e.Path); err == nil {
+		e.loadedSum = sha256.Sum256(b)
+	}
 }
 
-// externalChange reports whether the file has moved on disk since it was
-// last loaded or saved.
+// externalChange reports whether the file has changed on disk since it was
+// last loaded or saved. A different mtime or size settles it; when both
+// match, the content is compared, since either can be kept while it changes.
 func (e *Editor) externalChange() bool {
 	info, err := os.Stat(e.Path)
 	if err != nil {
 		return !e.loadedModTime.IsZero()
 	}
-	return !info.ModTime().Equal(e.loadedModTime)
+	if !info.ModTime().Equal(e.loadedModTime) || info.Size() != e.loadedSize {
+		return true
+	}
+	b, err := os.ReadFile(e.Path)
+	return err != nil || sha256.Sum256(b) != e.loadedSum
 }
 
 // normalizeLineEndings converts CRLF (and a stray lone CR) to LF for the

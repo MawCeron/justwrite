@@ -62,6 +62,11 @@ type Editor struct {
 	// a change from outside justwrite. The zero value means the file did not
 	// exist the last time this was recorded.
 	loadedModTime time.Time
+	// loadedSize and loadedSum are the file's size and SHA-256 at the same
+	// moment: an mtime can be kept by touch -r, a sync client, or a
+	// filesystem with coarse times while the content changes under it.
+	loadedSize int64
+	loadedSum  [32]byte
 
 	// offeredSwap is the swap PendingSwap last reported, the one RecoverSwap
 	// and SetSwapAside act on. recoveredSwap is a swap whose text was
