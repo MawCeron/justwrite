@@ -214,6 +214,26 @@ func TestSaveSeesAChangeThatKeptTheMtimeAndSize(t *testing.T) {
 	}
 }
 
+// The last check runs after the temp file is written, right before the
+// rename; when it fails nothing at the path changes and no temp is left.
+func TestAtomicWriteStopsWhenTheLastCheckFails(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "nota.md")
+	if err := os.WriteFile(path, []byte("de otro"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := atomicWrite(path, "mío", 0o644, true, func() error { return ErrExternalChange })
+	if !errors.Is(err, ErrExternalChange) {
+		t.Fatalf("atomicWrite = %v, want ErrExternalChange", err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "de otro" {
+		t.Errorf("file = %q, want it untouched", b)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Errorf("%d entries in the directory, want only the file", len(entries))
+	}
+}
+
 func TestSaveSucceedsWithoutAnExternalChange(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nota.md")
 	if err := os.WriteFile(path, []byte("original"), 0o644); err != nil {

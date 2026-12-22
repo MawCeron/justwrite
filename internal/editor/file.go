@@ -163,10 +163,7 @@ func (e *Editor) Save() error {
 	if e.Path == "" {
 		return ErrNoPath
 	}
-	if e.externalChange() {
-		return ErrExternalChange
-	}
-	return e.writeFile()
+	return e.writeFile(true)
 }
 
 // ForceSave writes the document regardless of what changed on disk — the
@@ -175,10 +172,27 @@ func (e *Editor) ForceSave() error {
 	if e.Path == "" {
 		return ErrNoPath
 	}
-	return e.writeFile()
+	return e.writeFile(false)
 }
 
-func (e *Editor) writeFile() error {
+// writeFile writes the document to Path. checkExternal refuses with
+// ErrExternalChange if the file changed on disk, both before writing and
+// again just before the rename, so a change that lands while the temp file
+// is written and synced is not overwritten either.
+func (e *Editor) writeFile(checkExternal bool) error {
+	var unchanged func() error
+	if checkExternal {
+		unchanged = func() error {
+			if e.externalChange() {
+				return ErrExternalChange
+			}
+			return nil
+		}
+		if err := unchanged(); err != nil {
+			return err
+		}
+	}
+
 	// Whatever is still mid-burst has to become part of the undo history
 	// before saved is recorded against it, or undoing those same keystrokes
 	// later would look like a return to this save rather than a departure
@@ -188,7 +202,7 @@ func (e *Editor) writeFile() error {
 	// An existing file keeps its exact mode. A new one is created 0666 and
 	// left to the umask, the way any other program would create it.
 	perm, exists := fileMode(e.Path)
-	if err := atomicWrite(e.Path, e.crlfText(), perm, exists); err != nil {
+	if err := atomicWrite(e.Path, e.crlfText(), perm, exists, unchanged); err != nil {
 		return err
 	}
 	e.saved = e.currentSeq()
@@ -224,7 +238,10 @@ func (e *Editor) crlfText() string {
 // The temp is created with perm, so the umask applies to it. exact sets perm
 // as is afterwards instead, for a mode that has to survive the umask: an
 // existing file's own, or a swap's 0600.
-func atomicWrite(path, text string, perm os.FileMode, exact bool) error {
+//
+// ready, when set, runs last before the rename and stops the write if it
+// returns an error, leaving whatever is at path untouched.
+func atomicWrite(path, text string, perm os.FileMode, exact bool, ready func() error) error {
 	// Rename replaces whatever is at path, so a symlink would be swapped for a
 	// regular file; write through to what it points at instead.
 	path = followLinks(path)
@@ -255,6 +272,12 @@ func atomicWrite(path, text string, perm os.FileMode, exact bool) error {
 		os.Remove(tmpPath)
 		return err
 	}
+	if ready != nil {
+		if err := ready(); err != nil {
+			os.Remove(tmpPath)
+			return err
+		}
+	}
 	if err := os.Rename(tmpPath, path); err != nil {
 		os.Remove(tmpPath)
 		return err
@@ -266,7 +289,7 @@ func atomicWrite(path, text string, perm os.FileMode, exact bool) error {
 // WritePrivate writes text to path atomically and readable only by its owner:
 // a cut in the power leaves the old file or the new one, never an empty one.
 func WritePrivate(path, text string) error {
-	return atomicWrite(path, text, 0o600, true)
+	return atomicWrite(path, text, 0o600, true, nil)
 }
 
 // createTemp is os.CreateTemp with a mode of the caller's choosing:
@@ -330,7 +353,7 @@ func (e *Editor) SaveAs(path string) error {
 	}
 	previous, previousSwap := e.Path, e.swapPath()
 	e.Path = path
-	if err := e.writeFile(); err != nil {
+	if err := e.writeFile(false); err != nil {
 		e.Path = previous
 		return err
 	}
@@ -401,7 +424,7 @@ func (e *Editor) WriteSwap() error {
 	}
 	// Private whatever the umask or the document's own mode: it is an
 	// unsaved draft, and it sits in a directory others may be able to read.
-	return atomicWrite(sp, encodeSwap(e.crlfText()), 0o600, true)
+	return atomicWrite(sp, encodeSwap(e.crlfText()), 0o600, true, nil)
 }
 
 // swapMagic opens every swap justwrite writes, with the format's version.
