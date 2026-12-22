@@ -7,6 +7,36 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-22
+
+### Changed
+
+- Autosave writes its copy once typing pauses for 2 seconds, or every
+  30 seconds while it never does, and not at all when nothing changed. It
+  used to rewrite the whole document every 3 seconds, wearing SD cards and
+  eMMC.
+
+### Fixed
+
+- A slow or unresponsive disk no longer freezes the editor: saving, opening,
+  reloading, listing a directory and writing settings all happen in the
+  background. Text typed while a save runs stays unsaved, with its autosave.
+- A second justwrite on the same document says so on the status bar and
+  leaves the first one's autosave alone, instead of overwriting or deleting
+  it.
+- A failed autosave is shown on the status bar instead of being ignored.
+- Saving notices a change made on disk even when it kept the file's date and
+  size, including one that lands while the save is being written.
+- Opening another file after discarding the changes deletes their autosave,
+  as a new document and quitting already did.
+- The open dialog reads at most four batches of files at once to hide the
+  binaries, instead of all of them together.
+
+### Security
+
+- The settings and the reading positions are written atomically and are
+  private to the user (0600), in a private directory.
+
 ## [1.0.2] - 2026-12-07
 
 ### Changed
@@ -173,7 +203,8 @@ First release.
 - Packages for Linux, macOS and Windows, x86-64 and ARM: `.deb`, `.rpm`,
   `.tar.gz`, `.zip`.
 
-[Unreleased]: https://github.com/MawCeron/justwrite/compare/v1.0.2...develop
+[Unreleased]: https://github.com/MawCeron/justwrite/compare/v1.0.3...develop
+[1.0.3]: https://github.com/MawCeron/justwrite/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/MawCeron/justwrite/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/MawCeron/justwrite/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/MawCeron/justwrite/compare/v0.2.0...v1.0.0
