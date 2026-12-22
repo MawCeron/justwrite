@@ -270,6 +270,11 @@ func (a App) update(msg tea.Msg) (App, tea.Cmd) {
 	case listed:
 		return a, a.exp.list(msg)
 
+	case recentListed:
+		if a.exp.recent && a.exp.loading { // not left for a directory meanwhile
+			a.exp.refreshRecent(msg)
+		}
+
 	case sniffed:
 		a.exp.markBinary(msg)
 
@@ -683,7 +688,7 @@ func (a App) keyOpen(msg tea.KeyMsg) (App, tea.Cmd) {
 		if a.exp.recent {
 			cmd = a.exp.refresh(a.exp.dir, "")
 		} else {
-			a.exp.refreshRecent(recentEntries(a.st))
+			cmd = a.exp.loadRecent(state{Documents: maps.Clone(a.st.Documents)})
 		}
 	default:
 		a.browse(msg)

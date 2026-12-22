@@ -205,6 +205,21 @@ func (e *explorer) markBinary(s sniffed) {
 	}
 }
 
+// recentListed carries the recent list, checked off the UI thread, back to
+// the update loop.
+type recentListed []entry
+
+// loadRecent switches to the recent list and returns the command that builds
+// it from st, a copy: checking that each file still exists touches the disk,
+// which may be a dead mount.
+func (e *explorer) loadRecent(st state) tea.Cmd {
+	e.recent, e.loading = true, true
+	e.all, e.filter = nil, ""
+	e.apply()
+	e.cursor, e.offset = 0, 0
+	return func() tea.Msg { return recentListed(recentEntries(st)) }
+}
+
 // refreshRecent swaps the listing for entries, most recently opened first.
 // Unlike a directory there is no parent to step up to and no name to sort
 // by — the order already means something.

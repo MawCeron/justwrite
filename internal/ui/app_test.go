@@ -949,7 +949,8 @@ func TestCtrlRTogglesRecentFilesInTheOpenDialog(t *testing.T) {
 
 	a.mode = ModeOpen
 	refreshNow(&a.exp, dir, "")
-	a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlR})
+	a, cmd := press(a, tea.KeyMsg{Type: tea.KeyCtrlR})
+	a = deliver(a, cmd)
 
 	if !a.exp.recent {
 		t.Fatal("ctrl+r did not switch to the recent list")
@@ -1685,4 +1686,27 @@ func deliver(a App, cmd tea.Cmd) App {
 		a = m.(App)
 	}
 	return a
+}
+
+// The recent list checks each file off the UI thread too: ctrl+r returns at
+// once, and the list fills in when the check reports back.
+func TestTheRecentListIsCheckedOffTheUIThread(t *testing.T) {
+	dir := t.TempDir()
+	doc := filepath.Join(dir, "nota.md")
+	if err := os.WriteFile(doc, []byte("hola"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := testApp(t)
+	a.st.record(doc, 0)
+	a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlO})
+	a = deliver(a, refreshNow(&a.exp, dir, ""))
+
+	a, cmd := press(a, tea.KeyMsg{Type: tea.KeyCtrlR})
+	if !a.exp.recent || len(a.exp.shown) != 0 || a.exp.footer() != "reading…" {
+		t.Fatalf("before the check: recent %v, shown %v, footer %q", a.exp.recent, names(&a.exp), a.exp.footer())
+	}
+	a = deliver(a, cmd)
+	if got := names(&a.exp); len(got) != 1 || got[0] != doc {
+		t.Errorf("recent list = %v, want [%s]", got, doc)
+	}
 }
