@@ -1558,3 +1558,20 @@ func TestAutosaveWritesOnceTypingPauses(t *testing.T) {
 		t.Errorf("%d swap writes over 20 idle ticks, want exactly 1", writes)
 	}
 }
+
+// An autosave that fails says so on the bar instead of failing every tick in
+// silence.
+func TestAutosaveFailureIsShown(t *testing.T) {
+	a := testApp(t)
+	blocker := filepath.Join(t.TempDir(), "un-archivo")
+	if err := os.WriteFile(blocker, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.ed.UnnamedSwapDir = filepath.Join(blocker, "unnamed") // a directory under a file
+	a = typeRunes(a, "hola")
+	a = autosaveNow(a)
+
+	if !a.statusErr || !strings.Contains(a.status, "autosave") {
+		t.Errorf("status = %q, statusErr = %v; want the autosave error shown", a.status, a.statusErr)
+	}
+}

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -506,7 +507,8 @@ func (a App) confirmed(message string, action func(*App) tea.Cmd) (App, tea.Cmd)
 // ─── Saving ──────────────────────────────────────────────────────────────────
 
 // autosave runs on every autosaveTick and writes the swap when autosaveIdle
-// and autosaveMax say so.
+// and autosaveMax say so. A failure goes on the bar: an autosave that stopped
+// working silently is a crash away from lost work.
 func (a *App) autosave() tea.Cmd {
 	edits := a.ed.Edits()
 	if edits != a.tickEdits {
@@ -522,7 +524,7 @@ func (a *App) autosave() tea.Cmd {
 		return nil
 	}
 	if err := a.ed.WriteSwap(); err != nil { // an unnamed document's goes to the config directory
-		return nil
+		return a.failed(fmt.Errorf("autosave: %w", err))
 	}
 	a.swapEdits, a.ticksSinceSwap = edits, 0
 	return nil
