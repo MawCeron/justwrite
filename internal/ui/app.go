@@ -151,6 +151,8 @@ type App struct {
 
 	warnedShared string // the Shared document the bar last warned about
 	opening      string // the path openFile is reading, until adopt takes it in
+	saving       int    // the token of the save running, 0 for none; see startSave
+	saveToken    int    // the last token handed out
 
 	// Autosave bookkeeping, in ticks; see autosave.
 	tickEdits, swapEdits      int // ed.Edits() at the last tick, and at the last swap written
@@ -277,6 +279,9 @@ func (a App) update(msg tea.Msg) (App, tea.Cmd) {
 	case opened:
 		return a, a.adopt(msg)
 
+	case saved:
+		return a, a.finishSave(msg)
+
 	case recentListed:
 		if a.exp.recent && a.exp.loading { // not left for a directory meanwhile
 			a.exp.refreshRecent(msg)
@@ -351,6 +356,17 @@ func (a App) keyWrite(msg tea.KeyMsg) (App, tea.Cmd) {
 	switch msg.String() {
 	// ── File ──
 	case "ctrl+q":
+		if a.saving != 0 {
+			// The write may yet land or not: the autosave stays, for
+			// recovery next time if it does not.
+			a.confirm = confirmation{message: "still saving: quit anyway?", yes: func(a *App) tea.Cmd {
+				record := a.recordState()
+				a.ed.ReleaseLock()
+				return tea.Sequence(record, tea.Quit)
+			}}
+			a.mode = ModeConfirm
+			return a, nil
+		}
 		return a.confirmed("quit without saving?", func(a *App) tea.Cmd {
 			record := a.recordState()
 			a.ed.RemoveSwap() // a controlled exit, clean or not, needs no recovery next time
@@ -362,6 +378,7 @@ func (a App) keyWrite(msg tea.KeyMsg) (App, tea.Cmd) {
 			record := a.recordState()
 			a.ed.RemoveSwap() // discarded on purpose, nothing to recover
 			a.ed.NewDocument()
+			a.saving = 0 // a save still running is of the document just let go
 			return record
 		})
 	case "ctrl+o":
@@ -562,14 +579,54 @@ func (a *App) saveNow() tea.Cmd {
 	if a.ed.Path == "" {
 		return a.saveAsDialog()
 	}
-	if err := a.ed.Save(); err != nil {
+	return a.startSave(a.ed.Path, false)
+}
+
+// saved carries a save WriteSave did off the UI thread back to the update
+// loop.
+type saved struct {
+	s     editor.Saving
+	token int
+}
+
+// writeSave is what startSave writes with, swapped by tests.
+var writeSave = editor.WriteSave
+
+// startSave writes the document as path off the UI thread, so a slow or dead
+// disk freezes nothing; finishSave takes the result in. One save runs at a
+// time.
+func (a *App) startSave(path string, force bool) tea.Cmd {
+	if a.saving != 0 {
+		return a.posted("still saving")
+	}
+	a.saveToken++
+	a.saving = a.saveToken
+	s, token := a.ed.PrepareSave(path, force), a.saving
+	return func() tea.Msg { return saved{writeSave(s), token} }
+}
+
+// finishSave takes in a save, unless the document it was of has been let go
+// of since: discarded, replaced by another, or the editor is quitting.
+func (a *App) finishSave(m saved) tea.Cmd {
+	if m.token != a.saving {
+		return nil
+	}
+	a.saving = 0
+	stale, err := a.ed.FinishSave(m.s)
+	if err != nil {
 		if errors.Is(err, editor.ErrExternalChange) {
+			// Save-as onto the open file is a save, and it hit the same
+			// conflict ctrl+s would: ask again rather than write through.
 			a.mode = ModeConflict
 			return nil
 		}
 		return a.failed(err)
 	}
-	return tea.Batch(a.recordState(), a.posted("saved"))
+	if a.mode == ModeSaveAs {
+		a.mode = ModeWrite
+	}
+	removeStale := func() tea.Msg { editor.RemoveSwaps(stale); return nil }
+	return tea.Batch(removeStale, a.recordState(), a.posted("saved"))
 }
 
 // recordState remembers where the cursor is in the current document, so
@@ -586,19 +643,9 @@ func (a *App) recordState() tea.Cmd {
 	return stateWrites.cmd(state{Documents: maps.Clone(a.st.Documents)}.save)
 }
 
-func (a *App) saveTo(path string) tea.Cmd {
-	if err := a.ed.SaveAs(path); err != nil {
-		if errors.Is(err, editor.ErrExternalChange) {
-			// Save-as onto the open file is a save, and it hit the same
-			// conflict ctrl+s would: ask again rather than write through.
-			a.mode = ModeConflict
-			return nil
-		}
-		return a.failed(err)
-	}
-	a.mode = ModeWrite
-	return tea.Batch(a.recordState(), a.posted("saved"))
-}
+// saveTo saves under the name the dialog settled on. The dialog stays up
+// until the write lands, so a failed one can be retried under another name.
+func (a *App) saveTo(path string) tea.Cmd { return a.startSave(path, false) }
 
 // failed puts the reason on the bar. A save that goes wrong silently is a
 // draft lost without anybody noticing.
@@ -821,6 +868,7 @@ func (a *App) adopt(o opened) tea.Cmd {
 	if err != nil {
 		return a.failed(err)
 	}
+	a.saving = 0                                                        // a save still running is of the document just replaced
 	removeOld := func() tea.Msg { editor.RemoveSwaps(old); return nil } // on the old document's disk
 	if o.reload {
 		return tea.Batch(removeOld, a.posted("reloaded"))
@@ -905,10 +953,7 @@ func (a App) keyConflict(msg tea.KeyMsg) (App, tea.Cmd) {
 		return a, a.openFile(a.ed.Path, true)
 	case "o":
 		a.mode = ModeWrite
-		if err := a.ed.ForceSave(); err != nil {
-			return a, a.failed(err)
-		}
-		return a, tea.Batch(a.recordState(), a.posted("saved"))
+		return a, a.startSave(a.ed.Path, true)
 	case "s":
 		a.mode = ModeWrite
 		return a, a.saveAsDialog()

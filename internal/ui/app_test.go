@@ -384,7 +384,7 @@ func TestAFailedSaveShowsUpOnTheBar(t *testing.T) {
 	a.ed.Path = filepath.Join(t.TempDir(), "no-such-dir", "nota.md")
 	a = typeRunes(a, "hola")
 
-	a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlS})
+	a = deliver(press(a, tea.KeyMsg{Type: tea.KeyCtrlS}))
 
 	if !a.statusErr || a.status == "" {
 		t.Fatalf("statusErr=%v status=%q, want the reason on the bar", a.statusErr, a.status)
@@ -400,7 +400,7 @@ func TestSavingAKnownFile(t *testing.T) {
 	a.ed.Path = path
 	a = typeRunes(a, "hola")
 
-	a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlS})
+	a = deliver(press(a, tea.KeyMsg{Type: tea.KeyCtrlS}))
 
 	if a.statusErr {
 		t.Fatalf("save reported an error: %q", a.status)
@@ -440,7 +440,7 @@ func TestCtrlSOpensTheConflictPanel(t *testing.T) {
 	a := touchExternally(t, testApp(t), path, "changed elsewhere")
 	a = typeRunes(a, " editado")
 
-	a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlS})
+	a = deliver(press(a, tea.KeyMsg{Type: tea.KeyCtrlS}))
 
 	if a.mode != ModeConflict {
 		t.Fatalf("mode = %v, want ModeConflict", a.mode)
@@ -457,7 +457,7 @@ func TestConflictReloadTakesTheDiskVersion(t *testing.T) {
 	}
 	a := touchExternally(t, testApp(t), path, "changed elsewhere")
 	a = typeRunes(a, " editado")
-	a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlS})
+	a = deliver(press(a, tea.KeyMsg{Type: tea.KeyCtrlS}))
 
 	a = deliver(press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}}))
 
@@ -476,9 +476,9 @@ func TestConflictOverwriteKeepsLocalEdits(t *testing.T) {
 	}
 	a := touchExternally(t, testApp(t), path, "changed elsewhere")
 	a = typeRunes(a, " editado")
-	a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlS})
+	a = deliver(press(a, tea.KeyMsg{Type: tea.KeyCtrlS}))
 
-	a, _ = press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}})
+	a = deliver(press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}}))
 
 	if a.mode != ModeWrite {
 		t.Errorf("mode = %v, want ModeWrite", a.mode)
@@ -498,13 +498,13 @@ func TestConflictSaveAsOntoTheSameFileKeepsTheExternalChange(t *testing.T) {
 	}
 	a := touchExternally(t, testApp(t), path, "changed elsewhere")
 	a = typeRunes(a, " editado")
-	a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlS})
+	a = deliver(press(a, tea.KeyMsg{Type: tea.KeyCtrlS}))
 
 	a, _ = press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
 	if a.mode != ModeSaveAs {
 		t.Fatalf("mode = %v, want ModeSaveAs", a.mode)
 	}
-	a, _ = press(a, tea.KeyMsg{Type: tea.KeyEnter})
+	a = deliver(press(a, tea.KeyMsg{Type: tea.KeyEnter}))
 
 	if a.mode != ModeConflict {
 		t.Errorf("mode = %v, want ModeConflict", a.mode)
@@ -521,7 +521,7 @@ func TestConflictSaveAsOpensTheDialog(t *testing.T) {
 	}
 	a := touchExternally(t, testApp(t), path, "changed elsewhere")
 	a = typeRunes(a, " editado")
-	a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlS})
+	a = deliver(press(a, tea.KeyMsg{Type: tea.KeyCtrlS}))
 
 	a, _ = press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
 
@@ -537,7 +537,7 @@ func TestConflictEscCancelsWithoutWritingAnything(t *testing.T) {
 	}
 	a := touchExternally(t, testApp(t), path, "changed elsewhere")
 	a = typeRunes(a, " editado")
-	a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlS})
+	a = deliver(press(a, tea.KeyMsg{Type: tea.KeyCtrlS}))
 
 	a, _ = press(a, tea.KeyMsg{Type: tea.KeyEsc})
 
@@ -1114,7 +1114,7 @@ func TestOpeningADocumentWithANewerSwapOffersRecovery(t *testing.T) {
 			if next.ed.Text() != "en disco y más" {
 				t.Fatalf("first offered %q, want this session's edits", next.ed.Text())
 			}
-			next, _ = press(next, tea.KeyMsg{Type: tea.KeyCtrlS})
+			next = deliver(press(next, tea.KeyMsg{Type: tea.KeyCtrlS}))
 			next, err = NewApp(path)
 			if err != nil {
 				t.Fatalf("NewApp: %v", err)
@@ -1253,7 +1253,7 @@ func TestSavingRemovesTheSwap(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlS})
+	a = deliver(press(a, tea.KeyMsg{Type: tea.KeyCtrlS}))
 
 	if _, err := os.Stat(swap); !os.IsNotExist(err) {
 		t.Error("a clean save should have removed the swap")
@@ -1388,7 +1388,7 @@ func TestConflictReloadRemovesTheSwap(t *testing.T) {
 	if err := a.ed.WriteSwap(); err != nil {
 		t.Fatal(err)
 	}
-	a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlS})
+	a = deliver(press(a, tea.KeyMsg{Type: tea.KeyCtrlS}))
 
 	a = deliver(press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}}))
 
@@ -1682,7 +1682,7 @@ func deliver(a App, cmd tea.Cmd) App {
 		for _, c := range msg {
 			a = deliver(a, c)
 		}
-	case listed, recentListed, sniffed, opened:
+	case listed, recentListed, sniffed, opened, saved:
 		m, next := a.Update(msg)
 		a = deliver(m.(App), next)
 	}
@@ -1757,12 +1757,98 @@ func TestTypingDuringAReloadKeepsTheText(t *testing.T) {
 	}
 	a := touchExternally(t, testApp(t), path, "changed elsewhere")
 	a = typeRunes(a, " editado")
-	a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlS})
+	a = deliver(press(a, tea.KeyMsg{Type: tea.KeyCtrlS}))
 	a, reload := press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
 	a = typeRunes(a, " y más")
 	a = deliver(a, reload)
 
 	if got := a.ed.Text(); got != "original editado y más" || !a.statusErr {
 		t.Errorf("Text() = %q, statusErr = %v; want the typing kept and the reload refused", got, a.statusErr)
+	}
+}
+
+// hangSaves makes every save wait for release, like a disk that stopped
+// answering, and returns release.
+func hangSaves(t *testing.T) chan struct{} {
+	release := make(chan struct{})
+	writeSave = func(s editor.Saving) editor.Saving { <-release; return editor.WriteSave(s) }
+	t.Cleanup(func() { writeSave = editor.WriteSave })
+	return release
+}
+
+// A save that never returns leaves the editor working. What is typed while it
+// runs stays unsaved, with its autosave, once the save lands.
+func TestTypingDuringASaveStaysUnsaved(t *testing.T) {
+	release := hangSaves(t)
+	path := filepath.Join(t.TempDir(), "nota.md")
+	a := testApp(t)
+	a.ed.Path = path
+	a = typeRunes(a, "hola")
+
+	done := make(chan App)
+	var save tea.Cmd
+	go func() {
+		a, cmd := press(a, tea.KeyMsg{Type: tea.KeyCtrlS})
+		save = cmd
+		done <- typeRunes(a, " mundo")
+	}()
+	select {
+	case a = <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Update blocked on the save")
+	}
+	a, again := press(a, tea.KeyMsg{Type: tea.KeyCtrlS})
+	runCmd(again)
+	if a.status != "still saving" {
+		t.Errorf("a second ctrl+s: status %q, want still saving", a.status)
+	}
+	a = autosaveNow(a)
+
+	close(release)
+	a = deliver(a, save)
+	if b, _ := os.ReadFile(path); string(b) != "hola" {
+		t.Errorf("file = %q, want the text as it was at ctrl+s", b)
+	}
+	if !a.ed.Modified || a.status != "saved" {
+		t.Errorf("Modified %v, status %q; want saved, with the later typing still unsaved", a.ed.Modified, a.status)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(path), ".nota.md.jw.swp")); err != nil {
+		t.Errorf("the autosave of the later typing is gone: %v", err)
+	}
+}
+
+// A save that lands after its document was discarded leaves the new one
+// alone.
+func TestASaveOfADiscardedDocumentIsNotTakenIn(t *testing.T) {
+	release := hangSaves(t)
+	a := testApp(t)
+	a.ed.Path = filepath.Join(t.TempDir(), "nota.md")
+	a = typeRunes(a, "hola")
+	a, save := press(a, tea.KeyMsg{Type: tea.KeyCtrlS})
+	a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlN})
+	a, _ = press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+
+	close(release)
+	a = deliver(a, save)
+	if a.ed.Path != "" || a.ed.Modified || a.status == "saved" {
+		t.Errorf("Path %q, Modified %v, status %q; want the new empty document untouched", a.ed.Path, a.ed.Modified, a.status)
+	}
+}
+
+// Quitting while a save runs asks first, whether or not anything is unsaved.
+func TestQuittingDuringASaveAsks(t *testing.T) {
+	release := hangSaves(t)
+	defer close(release)
+	a := testApp(t)
+	a.ed.Path = filepath.Join(t.TempDir(), "nota.md")
+	a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlS}) // unmodified, still written
+	a, cmd := press(a, tea.KeyMsg{Type: tea.KeyCtrlQ})
+
+	if isQuit(cmd) || a.mode != ModeConfirm || !strings.Contains(a.confirm.message, "still saving") {
+		t.Fatalf("mode %v, message %q; want the question first", a.mode, a.confirm.message)
+	}
+	_, cmd = press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	if !isQuit(cmd) {
+		t.Error("y did not quit")
 	}
 }
