@@ -84,33 +84,102 @@ func readText(path string) ([]byte, error) {
 	return b, nil
 }
 
+// Opened is a document as ReadDoc found it on disk, for Adopt to take in.
+type Opened struct {
+	Path    string
+	err     error
+	text    string
+	crlf    bool
+	modTime time.Time // zero: the file does not exist
+	size    int64
+	sum     [32]byte
+	swap    pendingSwap
+}
+
+// pendingSwap is an autosave newer than its document, found while reading it.
+type pendingSwap struct{ path, text string }
+
+// ReadDoc does all the reading opening path needs: the file, what Save will
+// compare against, and any autosave of it to offer. It touches only path's
+// own directory and keeps no state, so it can run off the UI thread, where a
+// dead mount stalls nothing but itself.
+func ReadDoc(path string) Opened {
+	o := Opened{Path: path}
+	b, err := readText(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		o.err = err
+		return o
+	}
+	if err == nil {
+		o.text, o.crlf = normalizeLineEndings(string(b))
+		o.sum = sha256.Sum256(b)
+		if info, err := os.Stat(path); err == nil {
+			o.modTime, o.size = info.ModTime(), info.Size()
+		}
+	}
+	for _, sp := range append([]string{swapFor(path)}, asideSwaps(path)...) {
+		if text, ok := pendingAt(sp, path); ok {
+			o.swap.path, o.swap.text = sp, text
+			break
+		}
+	}
+	return o
+}
+
+// Adopt makes o the open document. It reads nothing of the document's, so it
+// is safe on the UI thread: the only file it writes is the lock, in the
+// config directory. The old document's autosaves go with it, as on ctrl+n and
+// ctrl+q; it returns them for the caller to remove with RemoveSwaps, off the
+// UI thread, since they sit on the old document's disk.
+func (e *Editor) Adopt(o Opened) (oldSwaps []string, err error) {
+	if o.err != nil {
+		return nil, o.err
+	}
+	if !e.shared {
+		oldSwaps = []string{e.recoveredSwap, e.swapPath()}
+	}
+	e.offeredSwap, e.recoveredSwap = "", ""
+	e.SetText(o.text)
+	e.crlf = o.crlf
+	if o.modTime.IsZero() {
+		e.cursor = 0
+	}
+	e.Path = o.Path
+	e.Modified = false
+	e.loadedModTime, e.loadedSize, e.loadedSum = o.modTime, o.size, o.sum
+	e.found = o.swap
+	e.lock()
+	return oldSwaps, nil
+}
+
+// OfferFound is PendingSwap for a document Adopt just took in, from what
+// ReadDoc found: no second trip to the disk. It answers once.
+func (e *Editor) OfferFound() (content string, ok bool) {
+	found := e.found
+	e.found = pendingSwap{}
+	if e.shared || found.path == "" {
+		return "", false // the other justwrite's live swap is not a crash
+	}
+	e.offeredSwap = found.path
+	return found.text, true
+}
+
+// RemoveSwaps deletes the given autosaves, each only if justwrite wrote it.
+func RemoveSwaps(paths []string) {
+	for _, sp := range paths {
+		removeSwapAt(sp)
+	}
+}
+
 // Load reads path into the document. A file that does not exist yet is not an
 // error: the name is kept so ctrl+s saves straight to it, instead of dropping
-// the name and asking again for something the user already typed.
+// the name and asking again for something the user already typed. It is
+// ReadDoc and Adopt in one go, for when blocking is fine: at startup, before
+// there is an interface to freeze.
 func (e *Editor) Load(path string) error {
-	b, err := readText(path)
-	if err == nil || errors.Is(err, fs.ErrNotExist) {
-		// The document being replaced had no changes, or they were discarded
-		// to get here, so its autosave goes with it, as on ctrl+n and ctrl+q.
-		e.RemoveSwap()
-		e.offeredSwap, e.recoveredSwap = "", ""
-	}
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		e.SetText("")
-		e.cursor = 0
-	case err != nil:
-		return err
-	default:
-		text, crlf := normalizeLineEndings(string(b))
-		e.SetText(text)
-		e.crlf = crlf
-	}
-	e.Path = path
-	e.Modified = false
-	e.refreshLoadedStat()
-	e.lock()
-	return nil
+	old, err := e.Adopt(ReadDoc(path))
+	RemoveSwaps(old)
+	return err
 }
 
 // refreshLoadedStat remembers the on-disk state Save compares against. The
@@ -610,7 +679,11 @@ func (e *Editor) PendingSwap() (content string, ok bool) {
 }
 
 // swapPendingAt is PendingSwap for the one swap at sp.
-func (e *Editor) swapPendingAt(sp string) (string, bool) {
+func (e *Editor) swapPendingAt(sp string) (string, bool) { return pendingAt(sp, e.Path) }
+
+// pendingAt is the text of the swap at sp, if it holds one that differs from
+// the document at docPath; one that matches it is stale, and removed.
+func pendingAt(sp, docPath string) (string, bool) {
 	b, err := readText(sp)
 	if err != nil {
 		return "", false
@@ -620,7 +693,7 @@ func (e *Editor) swapPendingAt(sp string) (string, bool) {
 		return "", false
 	}
 	text, _ := normalizeLineEndings(body)
-	if doc, err := readText(e.Path); err == nil {
+	if doc, err := readText(docPath); err == nil {
 		if onDisk, _ := normalizeLineEndings(string(doc)); onDisk == text {
 			removeSwapAt(sp)
 			return "", false

@@ -72,6 +72,7 @@ type Editor struct {
 	// and SetSwapAside act on. recoveredSwap is a swap whose text was
 	// recovered; RemoveSwap clears it along with the live one.
 	offeredSwap, recoveredSwap string
+	found                      pendingSwap // what ReadDoc found for the document Adopt took in
 
 	// UnnamedSwapDir is where an unnamed document autosaves, having no
 	// directory of its own to sit beside. "" turns that autosave off.
@@ -150,6 +151,7 @@ func (e *Editor) NewDocument() {
 	e.Path = ""
 	e.Modified = false
 	e.offeredSwap, e.recoveredSwap = "", ""
+	e.found = pendingSwap{}
 	e.ReleaseLock()
 	e.shared = false
 }
