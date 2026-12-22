@@ -78,6 +78,12 @@ type Editor struct {
 	UnnamedSwapDir string
 	sessionSwap    string // this editor's file name in UnnamedSwapDir, once chosen
 
+	// LockDir is where documents are locked to the justwrite that has them
+	// open; "" turns locking off. See lock.go.
+	LockDir  string
+	heldLock string // the lock file this editor wrote
+	shared   bool   // another running justwrite holds this document's lock
+
 	clipboard string
 
 	// wrapped is VisualLines' last answer, valid for exactly the text in
@@ -144,6 +150,8 @@ func (e *Editor) NewDocument() {
 	e.Path = ""
 	e.Modified = false
 	e.offeredSwap, e.recoveredSwap = "", ""
+	e.ReleaseLock()
+	e.shared = false
 }
 
 // ─── Selection ───────────────────────────────────────────────────────────────

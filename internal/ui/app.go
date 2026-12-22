@@ -155,6 +155,9 @@ func NewApp(path string) (App, error) {
 	if dir, err := appFile("unnamed"); err == nil {
 		ed.UnnamedSwapDir = dir
 	}
+	if dir, err := appFile("locks"); err == nil {
+		ed.LockDir = dir
+	}
 	st := loadState()
 	mode := ModeWrite
 	var conf confirmation
@@ -327,6 +330,7 @@ func (a App) keyWrite(msg tea.KeyMsg) (App, tea.Cmd) {
 		return a.confirmed("quit without saving?", func(a *App) tea.Cmd {
 			a.recordState()
 			a.ed.RemoveSwap() // a controlled exit, clean or not, needs no recovery next time
+			a.ed.ReleaseLock()
 			return tea.Quit
 		})
 	case "ctrl+n":

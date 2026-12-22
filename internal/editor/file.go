@@ -109,6 +109,7 @@ func (e *Editor) Load(path string) error {
 	e.Path = path
 	e.Modified = false
 	e.refreshLoadedStat()
+	e.lock()
 	return nil
 }
 
@@ -362,6 +363,7 @@ func (e *Editor) SaveAs(path string) error {
 	if previousSwap != e.swapPath() {
 		removeSwapAt(previousSwap)
 	}
+	e.lock()
 	return nil
 }
 
@@ -390,6 +392,9 @@ func sameFile(a, b string) bool {
 // process and editor so another justwrite running at the same time never
 // takes it for its own or for a crashed session's.
 func (e *Editor) swapPath() string {
+	if e.shared {
+		return "" // the other justwrite's, not this one's to touch
+	}
 	if e.Path != "" || e.UnnamedSwapDir == "" {
 		return swapFor(e.Path)
 	}
@@ -459,6 +464,9 @@ func decodeSwap(b []byte) (string, bool) {
 // save or a clean quit. A missing swap, or an unnamed document with no swap
 // to have, is not an error.
 func (e *Editor) RemoveSwap() error {
+	if e.shared {
+		return nil
+	}
 	if e.recoveredSwap != "" {
 		removeSwapAt(e.recoveredSwap)
 		e.recoveredSwap = ""
@@ -585,6 +593,9 @@ func isOwnSwap(sp string) bool {
 // first with something to recover is the one reported. An unnamed document
 // looks instead at the unnamed swaps left by sessions that are gone.
 func (e *Editor) PendingSwap() (content string, ok bool) {
+	if e.shared {
+		return "", false // the other justwrite's live swap is not a crash
+	}
 	candidates := orphanSwaps(e.UnnamedSwapDir)
 	if e.Path != "" {
 		candidates = append([]string{e.swapPath()}, asideSwaps(e.Path)...)
