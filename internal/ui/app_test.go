@@ -1421,3 +1421,50 @@ func TestConflictReloadRemovesTheSwap(t *testing.T) {
 		t.Error("the discarded edits' swap is still on disk")
 	}
 }
+
+// UTF-16 text is refused on every way into the editor: the command line, the
+// open dialog and the recent list. ASCII-only UTF-16LE without a BOM is full
+// of NULs; with one, its first bytes are not UTF-8.
+func TestUTF16IsRefusedOnEveryOpenPath(t *testing.T) {
+	for name, content := range map[string]string{
+		"no BOM": "h\x00o\x00l\x00a\x00",
+		"BOM":    "\xff\xfeh\x00o\x00l\x00a\x00",
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfgDir := t.TempDir()
+			userConfigDir = func() (string, error) { return cfgDir, nil }
+			dir := t.TempDir()
+			path := filepath.Join(dir, "utf16.txt")
+			if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := NewApp(path); err == nil {
+				t.Error("command line: NewApp opened UTF-16 text")
+			}
+
+			refused := func(t *testing.T, a App, where string) {
+				t.Helper()
+				if !a.statusErr || a.ed.Path == path || a.ed.Text() != "lo de antes" {
+					t.Errorf("%s: statusErr = %v, Path = %q, Text() = %q; want an error and the old document",
+						where, a.statusErr, a.ed.Path, a.ed.Text())
+				}
+			}
+
+			a := testApp(t)
+			a.ed.SetText("lo de antes")
+			a.mode = ModeOpen
+			a.exp.refresh(dir, "utf16.txt")
+			a, _ = press(a, tea.KeyMsg{Type: tea.KeyEnter})
+			refused(t, a, "open dialog")
+
+			a = testApp(t)
+			a.ed.SetText("lo de antes")
+			a.st.Documents = map[string]docState{path: {Opened: time.Now()}}
+			a.mode = ModeOpen
+			a.exp.refreshRecent(recentEntries(a.st))
+			a, _ = press(a, tea.KeyMsg{Type: tea.KeyEnter})
+			refused(t, a, "recent list")
+		})
+	}
+}
