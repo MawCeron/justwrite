@@ -26,9 +26,7 @@ Most of the tests live there. `internal/ui` is the interface around it.
 ## Branches
 
 - `develop` is where work lands. Open pull requests against it.
-- `main` only moves at a release, and always as a fast-forward of `develop`.
-- Merges are fast-forward only: the history has no merge commits. Rebase your
-  branch on `develop` rather than merging `develop` into it.
+- `main` only moves at a release.
 
 ## Commits
 
