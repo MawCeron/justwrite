@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1573,5 +1574,48 @@ func TestAutosaveFailureIsShown(t *testing.T) {
 
 	if !a.statusErr || !strings.Contains(a.status, "autosave") {
 		t.Errorf("status = %q, statusErr = %v; want the autosave error shown", a.status, a.statusErr)
+	}
+}
+
+// Opening a document another justwrite has open warns on the bar, and the
+// first one's swap survives this one's quit.
+func TestASecondInstanceIsWarned(t *testing.T) {
+	cfgDir := t.TempDir()
+	userConfigDir = func() (string, error) { return cfgDir, nil }
+	dir := t.TempDir()
+	path := filepath.Join(dir, "draft.md")
+	if err := os.WriteFile(path, []byte("hola"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// The first justwrite: it has the lock and an autosave of its edits.
+	first, err := NewApp(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first = typeRunes(first, ", del primero")
+	first = autosaveNow(first)
+	// Hand its lock to another running process, as if it lived elsewhere.
+	locks, _ := filepath.Glob(filepath.Join(first.ed.LockDir, "*.lock"))
+	if len(locks) != 1 {
+		t.Fatalf("locks = %v, want the first instance's", locks)
+	}
+	if err := os.WriteFile(locks[0], []byte(strconv.Itoa(os.Getppid())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	second, err := NewApp(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _ := second.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	second = m.(App)
+	if !second.statusErr || !strings.Contains(second.status, "another justwrite") {
+		t.Errorf("status = %q, want the warning", second.status)
+	}
+	second, _ = press(second, tea.KeyMsg{Type: tea.KeyCtrlQ})
+
+	if _, err := os.Stat(filepath.Join(dir, ".draft.md.jw.swp")); err != nil {
+		t.Errorf("the first instance's swap is gone: %v", err)
 	}
 }

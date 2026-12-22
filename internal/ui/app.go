@@ -145,6 +145,8 @@ type App struct {
 
 	title string // last title handed to the terminal
 
+	warnedShared string // the Shared document the bar last warned about
+
 	// Autosave bookkeeping, in ticks; see autosave.
 	tickEdits, swapEdits      int // ed.Edits() at the last tick, and at the last swap written
 	idleTicks, ticksSinceSwap int
@@ -223,6 +225,12 @@ func (a App) Init() tea.Cmd {
 func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	next, cmd := a.update(msg)
 	next.followCursor()
+	// However the document came to be open, say once that another justwrite
+	// has it too: this one keeps no autosave of it meanwhile.
+	if next.ed.Shared() && next.warnedShared != next.ed.Path {
+		next.warnedShared = next.ed.Path
+		next.failed(errors.New("also open in another justwrite: no autosave here"))
+	}
 	if t := next.windowTitle(); t != next.title {
 		next.title = t
 		cmd = tea.Batch(cmd, tea.SetWindowTitle(t))
