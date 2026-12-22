@@ -5,3 +5,6 @@ assets/tapes/bin/
 assets/frames/
 .claude/
 dist/
+
+# Local notes and audit reports, not part of the project
+docs/
