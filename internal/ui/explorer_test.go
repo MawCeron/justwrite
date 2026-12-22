@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -256,4 +257,54 @@ func applySniff(e *explorer, cmd tea.Cmd) {
 		}
 	}
 	run(cmd)
+}
+
+// However many batches a directory makes, no more than cap(sniffSlots) of
+// them read at once, and every file is still sniffed.
+func TestSniffReadsAFewBatchesAtATime(t *testing.T) {
+	dir := t.TempDir()
+	const files = sniffBatch * 20
+	for i := range files {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%03d.txt", i)), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var mu sync.Mutex
+	running, peak, seen := map[string]bool{}, 0, 0
+	old := isBinaryFile
+	t.Cleanup(func() { isBinaryFile = old })
+	isBinaryFile = func(p string) bool {
+		// A batch reads its files one after another, so the files in flight
+		// are the batches running.
+		mu.Lock()
+		running[p] = true
+		peak = max(peak, len(running))
+		seen++
+		mu.Unlock()
+		time.Sleep(time.Millisecond)
+		mu.Lock()
+		delete(running, p)
+		mu.Unlock()
+		return false
+	}
+
+	var e explorer
+	batch, ok := e.refresh(dir, "")().(tea.BatchMsg)
+	if !ok {
+		t.Fatal("refresh did not return a batch of sniffs")
+	}
+	var wg sync.WaitGroup
+	for _, cmd := range batch { // all at once, as tea.Batch runs them
+		wg.Add(1)
+		go func() { defer wg.Done(); cmd() }()
+	}
+	wg.Wait()
+
+	if peak > cap(sniffSlots) {
+		t.Errorf("%d files read at once, want at most %d", peak, cap(sniffSlots))
+	}
+	if seen != files {
+		t.Errorf("%d files sniffed, want %d", seen, files)
+	}
 }

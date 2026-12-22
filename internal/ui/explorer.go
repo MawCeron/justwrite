@@ -102,6 +102,19 @@ type sniffed struct {
 // stalls its batch, not the whole directory.
 const sniffBatch = 16
 
+// sniffSlots caps how many batches read at once. tea.Batch starts every
+// batch's goroutine together; in a huge directory that was hundreds of them
+// opening files at the same moment. The rest wait here.
+// ponytail: four batches stuck on a hung mount stall every later sniff too,
+// until they return; the listing still works, it just shows the binaries.
+var sniffSlots = make(chan struct{}, 4)
+
+// isBinaryFile is what a sniff checks each file with, swapped by tests.
+var isBinaryFile = func(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && info.Mode().IsRegular() && editor.IsBinary(p)
+}
+
 // sniff reads the listing's regular files off the UI thread, in concurrent
 // batches, and reports each batch's binaries as it finishes.
 func (e *explorer) sniff() tea.Cmd {
@@ -115,9 +128,11 @@ func (e *explorer) sniff() tea.Cmd {
 		batch := paths
 		paths = nil
 		cmds = append(cmds, func() tea.Msg {
+			sniffSlots <- struct{}{}
+			defer func() { <-sniffSlots }()
 			binary := map[string]bool{}
 			for _, p := range batch {
-				if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() && editor.IsBinary(p) {
+				if isBinaryFile(p) {
 					binary[p] = true
 				}
 			}
