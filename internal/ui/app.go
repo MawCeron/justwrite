@@ -100,7 +100,17 @@ type autosaveTick struct{}
 
 // autosaveInterval is a var for the same reason cursorBlinkSpeed is: so
 // tests never actually wait one out.
-var autosaveInterval = 3 * time.Second
+var autosaveInterval = time.Second
+
+// autosaveIdle and autosaveMax are counted in autosave ticks. The swap is
+// written once typing has paused for autosaveIdle, or after autosaveMax when
+// it never pauses, and never when the text has not changed since the last
+// write: a whole-document write with fsync is too heavy to repeat every few
+// seconds on an SD card.
+const (
+	autosaveIdle = 2
+	autosaveMax  = 30
+)
 
 type App struct {
 	ed   *editor.Editor
@@ -133,6 +143,10 @@ type App struct {
 	blinkSeq    int
 
 	title string // last title handed to the terminal
+
+	// Autosave bookkeeping, in ticks; see autosave.
+	tickEdits, swapEdits      int // ed.Edits() at the last tick, and at the last swap written
+	idleTicks, ticksSinceSwap int
 }
 
 func NewApp(path string) (App, error) {
@@ -244,10 +258,8 @@ func (a App) update(msg tea.Msg) (App, tea.Cmd) {
 		a.exp.markBinary(msg)
 
 	case autosaveTick:
-		if a.ed.Modified {
-			a.ed.WriteSwap() // an unnamed document's goes to the config directory
-		}
-		return a, tea.Tick(autosaveInterval, func(time.Time) tea.Msg { return msg })
+		cmd := a.autosave()
+		return a, tea.Batch(cmd, tea.Tick(autosaveInterval, func(time.Time) tea.Msg { return msg }))
 
 	case tea.KeyMsg:
 		if a.mode == ModeWrite {
@@ -492,6 +504,29 @@ func (a App) confirmed(message string, action func(*App) tea.Cmd) (App, tea.Cmd)
 }
 
 // ─── Saving ──────────────────────────────────────────────────────────────────
+
+// autosave runs on every autosaveTick and writes the swap when autosaveIdle
+// and autosaveMax say so.
+func (a *App) autosave() tea.Cmd {
+	edits := a.ed.Edits()
+	if edits != a.tickEdits {
+		a.tickEdits, a.idleTicks = edits, 0
+	} else {
+		a.idleTicks++
+	}
+	a.ticksSinceSwap++
+	if !a.ed.Modified || edits == a.swapEdits {
+		return nil
+	}
+	if a.idleTicks < autosaveIdle && a.ticksSinceSwap < autosaveMax {
+		return nil
+	}
+	if err := a.ed.WriteSwap(); err != nil { // an unnamed document's goes to the config directory
+		return nil
+	}
+	a.swapEdits, a.ticksSinceSwap = edits, 0
+	return nil
+}
 
 func (a *App) saveNow() tea.Cmd {
 	if a.ed.Path == "" {

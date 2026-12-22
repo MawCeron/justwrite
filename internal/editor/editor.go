@@ -89,6 +89,7 @@ type Editor struct {
 	undo  []editOp
 	redo  []editOp
 	seq   int // next sequence number to hand out to a new edit
+	edits int // bumped by every change to buf, undo and redo included; see Edits
 	saved int // the seq on top of undo when the document was last loaded or saved
 
 	// A burst of typed characters, or a burst of contiguous backspaces,
@@ -119,6 +120,7 @@ func (e *Editor) Len() int      { return len(e.buf) }
 // history belongs to the old document and is dropped with it.
 func (e *Editor) SetText(s string) {
 	e.buf = []rune(s)
+	e.edits++
 	e.cursor = len(e.buf)
 	e.anchor = noSel
 	e.Scroll = 0
@@ -180,6 +182,7 @@ func (e *Editor) deleteSelection() string {
 	}
 	text := string(e.buf[start:end])
 	e.buf = slices.Delete(e.buf, start, end)
+	e.edits++
 	e.cursor = start
 	e.anchor = noSel
 	e.Modified = true
@@ -221,6 +224,7 @@ func (e *Editor) Cut() string {
 	e.clipboard = text
 	e.push(editOp{at: start, text: text})
 	e.buf = slices.Delete(e.buf, start, end)
+	e.edits++
 	e.cursor = start
 	e.anchor = noSel
 	e.Modified = true
@@ -265,6 +269,11 @@ func (e *Editor) push(op editOp) {
 	e.undo = append(e.undo, op)
 	e.redo = nil
 }
+
+// Edits counts the changes made to the text: two equal readings mean nothing
+// was typed, deleted, pasted, undone or redone in between. Unlike the undo
+// history it moves on every keystroke of a burst still being typed.
+func (e *Editor) Edits() int { return e.edits }
 
 // currentSeq identifies the document's current state: the seq on top of the
 // undo stack, or 0 — the same number a document starts at — once there is
@@ -324,9 +333,11 @@ func (e *Editor) apply(op editOp, reverse bool) {
 		// Take the text back out.
 		end := min(op.at+len(rs), len(e.buf))
 		e.buf = slices.Delete(e.buf, min(op.at, end), end)
+		e.edits++
 		e.cursor = op.at
 	} else {
 		e.buf = slices.Insert(e.buf, min(op.at, len(e.buf)), rs...)
+		e.edits++
 		e.cursor = op.at + len(rs)
 	}
 	e.anchor = noSel
@@ -351,6 +362,7 @@ func (e *Editor) InsertRune(r rune) {
 
 	at := e.cursor
 	e.buf = slices.Insert(e.buf, at, r)
+	e.edits++
 	e.cursor++
 	e.Modified = true
 	e.redo = nil
@@ -377,6 +389,7 @@ func (e *Editor) insertAsOneOp(s string) {
 	}
 	at := e.cursor
 	e.buf = slices.Insert(e.buf, at, rs...)
+	e.edits++
 	e.cursor += len(rs)
 	e.Modified = true
 	e.push(editOp{insert: true, at: at, text: s})
@@ -397,6 +410,7 @@ func (e *Editor) Backspace() {
 	start, _ := e.cluster(end - 1)
 	gone := slices.Clone(e.buf[start:end])
 	e.buf = slices.Delete(e.buf, start, end)
+	e.edits++
 	e.cursor = start
 	e.Modified = true
 	e.redo = nil
@@ -422,6 +436,7 @@ func (e *Editor) DeleteForward() {
 	_, end := e.cluster(e.cursor)
 	text := string(e.buf[e.cursor:end])
 	e.buf = slices.Delete(e.buf, e.cursor, end)
+	e.edits++
 	e.Modified = true
 	e.push(editOp{at: e.cursor, text: text})
 }
@@ -653,6 +668,7 @@ func (e *Editor) DeleteWordLeft() {
 	}
 	text := string(e.buf[start:e.cursor])
 	e.buf = slices.Delete(e.buf, start, e.cursor)
+	e.edits++
 	e.cursor = start
 	e.Modified = true
 	e.push(editOp{at: start, text: text})

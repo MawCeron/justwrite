@@ -998,15 +998,13 @@ func TestAutosaveTickWritesSwapWhenModified(t *testing.T) {
 	}
 	swap := filepath.Join(filepath.Dir(path), ".draft.md.jw.swp")
 
-	m, _ := a.Update(autosaveTick{})
-	a = m.(App)
+	a = autosaveNow(a)
 	if _, err := os.Stat(swap); !os.IsNotExist(err) {
 		t.Error("an unmodified document should not have written a swap")
 	}
 
 	a = typeRunes(a, " mundo")
-	m, _ = a.Update(autosaveTick{})
-	a = m.(App)
+	a = autosaveNow(a)
 
 	b, err := os.ReadFile(swap)
 	if err != nil {
@@ -1082,8 +1080,7 @@ func TestOpeningADocumentWithANewerSwapOffersRecovery(t *testing.T) {
 			// What gets typed now autosaves without touching the swap left
 			// for later.
 			a = typeRunes(a, " y más")
-			m, _ := a.Update(autosaveTick{})
-			a = m.(App)
+			a = autosaveNow(a)
 
 			next, err := NewApp(path)
 			if err != nil {
@@ -1162,8 +1159,7 @@ func TestDOnAYesNoQuestionDoesNothing(t *testing.T) {
 func TestAutosaveCoversAnUnnamedDocument(t *testing.T) {
 	a := testApp(t)
 	a = typeRunes(a, "sin nombre")
-	m, _ := a.Update(autosaveTick{})
-	a = m.(App)
+	a = autosaveNow(a)
 
 	dir, err := appFile("unnamed")
 	if err != nil {
@@ -1183,8 +1179,7 @@ func TestAutosaveCoversAnUnnamedDocument(t *testing.T) {
 func TestAnUnnamedDocumentIsRecoveredAfterACrash(t *testing.T) {
 	a := testApp(t)
 	a = typeRunes(a, "sin nombre")
-	m, _ := a.Update(autosaveTick{})
-	a = m.(App)
+	a = autosaveNow(a)
 
 	// While this session runs its swap is its own, not a crash to recover.
 	if next, _ := NewApp(""); next.mode == ModeConfirm {
@@ -1470,8 +1465,7 @@ func TestEveryConfirmedDiscardRemovesTheSwap(t *testing.T) {
 				t.Fatalf("NewApp: %v", err)
 			}
 			a = typeRunes(a, " mundo")
-			m, _ := a.Update(autosaveTick{})
-			a = m.(App)
+			a = autosaveNow(a)
 			swap := filepath.Join(dir, ".draft.md.jw.swp")
 			if _, err := os.Stat(swap); err != nil {
 				t.Fatalf("no swap to discard: %v", err)
@@ -1504,8 +1498,7 @@ func TestAFailedOpenKeepsTheSwap(t *testing.T) {
 		t.Fatalf("NewApp: %v", err)
 	}
 	a = typeRunes(a, " mundo")
-	m, _ := a.Update(autosaveTick{})
-	a = m.(App)
+	a = autosaveNow(a)
 
 	a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlO})
 	a, _ = press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
@@ -1517,5 +1510,51 @@ func TestAFailedOpenKeepsTheSwap(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".draft.md.jw.swp")); err != nil {
 		t.Errorf("the swap is gone after a failed open: %v", err)
+	}
+}
+
+// autosaveNow ticks autosave until the text counts as idle, which is when a
+// changed document gets its swap written.
+func autosaveNow(a App) App {
+	for range autosaveIdle + 1 {
+		m, _ := a.Update(autosaveTick{})
+		a = m.(App)
+	}
+	return a
+}
+
+// Typing without a pause for a minute writes the swap at most every
+// autosaveMax ticks, not on every tick.
+func TestAutosaveWritesRarelyWhileTyping(t *testing.T) {
+	a := testApp(t)
+	writes, last := 0, a.swapEdits
+	for range 60 { // a minute of one-second ticks, a keystroke in each
+		a = typeRunes(a, "x")
+		m, _ := a.Update(autosaveTick{})
+		a = m.(App)
+		if a.swapEdits != last {
+			writes, last = writes+1, a.swapEdits
+		}
+	}
+	if writes < 1 || writes > 60/autosaveMax {
+		t.Errorf("%d swap writes in a minute of typing, want 1 to %d", writes, 60/autosaveMax)
+	}
+}
+
+// Once typing stops the swap catches up within autosaveIdle ticks, once: a
+// text that does not change is not written again.
+func TestAutosaveWritesOnceTypingPauses(t *testing.T) {
+	a := testApp(t)
+	a = typeRunes(a, "hola")
+	writes, last := 0, a.swapEdits
+	for range 20 {
+		m, _ := a.Update(autosaveTick{})
+		a = m.(App)
+		if a.swapEdits != last {
+			writes, last = writes+1, a.swapEdits
+		}
+	}
+	if writes != 1 {
+		t.Errorf("%d swap writes over 20 idle ticks, want exactly 1", writes)
 	}
 }
