@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/MawCeron/justwrite/internal/editor"
 )
 
 // maxStateEntries caps how many documents state remembers, oldest opened
@@ -55,14 +57,14 @@ func (s state) save() error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 	b, err := json.Marshal(s)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, b, 0o644)
+	return editor.WritePrivate(path, string(b)) // it lists every path opened
 }
 
 // record remembers cursor for path, keyed by its absolute form so the same

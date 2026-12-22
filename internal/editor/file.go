@@ -255,6 +255,12 @@ func atomicWrite(path, text string, perm os.FileMode, exact bool) error {
 	return nil
 }
 
+// WritePrivate writes text to path atomically and readable only by its owner:
+// a cut in the power leaves the old file or the new one, never an empty one.
+func WritePrivate(path, text string) error {
+	return atomicWrite(path, text, 0o600, true)
+}
+
 // createTemp is os.CreateTemp with a mode of the caller's choosing:
 // os.CreateTemp always creates 0600, which a later Chmod could only replace
 // with a mode the umask never saw.

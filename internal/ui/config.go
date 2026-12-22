@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/MawCeron/justwrite/internal/editor"
 )
 
 // config is the handful of settings the user can change from inside the app
@@ -83,7 +85,7 @@ func (c config) save() error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 	var b strings.Builder
@@ -96,5 +98,5 @@ func (c config) save() error {
 	if c.Theme != "" {
 		fmt.Fprintf(&b, "theme = %s\n", c.Theme)
 	}
-	return os.WriteFile(path, []byte(b.String()), 0o644)
+	return editor.WritePrivate(path, b.String())
 }
