@@ -7,8 +7,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/MawCeron/justwrite/internal/editor"
+	tea "github.com/charmbracelet/bubbletea"
 )
 
 // config is the handful of settings the user can change from inside the app
@@ -32,6 +34,39 @@ func appFile(name string) (string, error) {
 	}
 	return filepath.Join(dir, "justwrite", name), nil
 }
+
+// orderedWriter runs a file's writes off the UI thread, one at a time, and
+// drops one that was asked for before the last it wrote: two writes in flight
+// must never leave the older one on disk.
+type orderedWriter struct {
+	mu          sync.Mutex
+	asked, done int
+}
+
+// cmd is save as a command. Errors are dropped, as they were when the write
+// ran inline: losing a cursor position or a theme is not worth a message.
+func (w *orderedWriter) cmd(save func() error) tea.Cmd {
+	w.mu.Lock()
+	w.asked++
+	n := w.asked
+	w.mu.Unlock()
+	return func() tea.Msg {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if n < w.done {
+			return nil
+		}
+		w.done = n
+		save()
+		return nil
+	}
+}
+
+// configWrites and stateWrites order the writes of each file.
+var configWrites, stateWrites orderedWriter
+
+// saveCmd is save, off the UI thread, from this copy of the settings.
+func (c config) saveCmd() tea.Cmd { return configWrites.cmd(c.save) }
 
 // loadConfig reads the settings file. A missing file is not an error — it
 // just means nothing has been changed from the defaults yet.

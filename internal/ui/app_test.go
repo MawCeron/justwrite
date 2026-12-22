@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -21,6 +22,7 @@ func init() {
 	// nothing.
 	cursorBlinkSpeed = time.Nanosecond
 	autosaveInterval = time.Nanosecond
+	statusLinger = time.Nanosecond
 }
 
 func testApp(t *testing.T) App {
@@ -101,7 +103,12 @@ func typeRunes(a App, s string) App {
 }
 
 // A quit usually travels batched with the window-title command, so look inside.
-func isQuit(cmd tea.Cmd) bool {
+func isQuit(cmd tea.Cmd) bool { return runCmd(cmd) }
+
+// runCmd runs cmd the way the program would, into every command a batch or a
+// sequence holds, so the writes they carry land before the test reads them.
+// It reports whether any of them quits.
+func runCmd(cmd tea.Cmd) (quit bool) {
 	if cmd == nil {
 		return false
 	}
@@ -110,12 +117,19 @@ func isQuit(cmd tea.Cmd) bool {
 		return true
 	case tea.BatchMsg:
 		for _, c := range msg {
-			if isQuit(c) {
-				return true
+			quit = runCmd(c) || quit
+		}
+	default:
+		// tea.Sequence's message is an unexported []tea.Cmd.
+		if v := reflect.ValueOf(msg); v.Kind() == reflect.Slice {
+			for i := range v.Len() {
+				if c, ok := v.Index(i).Interface().(tea.Cmd); ok {
+					quit = runCmd(c) || quit
+				}
 			}
 		}
 	}
-	return false
+	return quit
 }
 
 func TestQuitAsksOnlyWhenThereIsSomethingToLose(t *testing.T) {
@@ -208,7 +222,8 @@ func TestThemeCyclesFromTheHelpPanel(t *testing.T) {
 
 	a, _ = press(a, tea.KeyMsg{Type: tea.KeyF1})
 
-	a, _ = press(a, tea.KeyMsg{Type: tea.KeyRight})
+	a, cmd := press(a, tea.KeyMsg{Type: tea.KeyRight})
+	runCmd(cmd)
 	if a.cfg.Theme != "paper" {
 		t.Fatalf("cfg.Theme = %q after one right, want paper", a.cfg.Theme)
 	}
@@ -244,7 +259,8 @@ func TestSetSessionGoalFromStatsPanel(t *testing.T) {
 	}
 
 	a = typeRunes(a, "500")
-	a, _ = press(a, tea.KeyMsg{Type: tea.KeyEnter})
+	a, cmd := press(a, tea.KeyMsg{Type: tea.KeyEnter})
+	runCmd(cmd)
 
 	if a.editingGoal != noGoalField {
 		t.Error("enter did not stop editing")
@@ -269,7 +285,8 @@ func TestSetDocGoalFromStatsPanel(t *testing.T) {
 	}
 
 	a = typeRunes(a, "50000")
-	a, _ = press(a, tea.KeyMsg{Type: tea.KeyEnter})
+	a, cmd := press(a, tea.KeyMsg{Type: tea.KeyEnter})
+	runCmd(cmd)
 
 	if a.cfg.DocGoal != 50000 {
 		t.Errorf("cfg.DocGoal = %d, want 50000", a.cfg.DocGoal)
@@ -815,7 +832,7 @@ func TestReopeningADocumentRestoresTheCursor(t *testing.T) {
 		t.Fatalf("NewApp: %v", err)
 	}
 	a.ed.SetCursor(4)
-	a.recordState()
+	runCmd(a.recordState())
 
 	reopened, err := NewApp(path)
 	if err != nil {

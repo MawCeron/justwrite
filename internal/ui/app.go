@@ -3,6 +3,7 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -81,7 +82,7 @@ func recoveryConfirm(ed *editor.Editor) (confirmation, bool) {
 // was posted with so a stale timer cannot wipe a newer message.
 type clearStatus int
 
-const statusLinger = 2 * time.Second
+var statusLinger = 2 * time.Second // a var so tests never wait one out
 
 // blinkCursor toggles the page's own cursor, identified by the sequence
 // number its cycle started with so an old cycle a keystroke has since reset
@@ -336,17 +337,17 @@ func (a App) keyWrite(msg tea.KeyMsg) (App, tea.Cmd) {
 	// ── File ──
 	case "ctrl+q":
 		return a.confirmed("quit without saving?", func(a *App) tea.Cmd {
-			a.recordState()
+			record := a.recordState()
 			a.ed.RemoveSwap() // a controlled exit, clean or not, needs no recovery next time
 			a.ed.ReleaseLock()
-			return tea.Quit
+			return tea.Sequence(record, tea.Quit) // the state is on disk before the program ends
 		})
 	case "ctrl+n":
 		return a.confirmed("discard changes?", func(a *App) tea.Cmd {
-			a.recordState()
+			record := a.recordState()
 			a.ed.RemoveSwap() // discarded on purpose, nothing to recover
 			a.ed.NewDocument()
-			return nil
+			return record
 		})
 	case "ctrl+o":
 		// Opening replaces the buffer, which is one more way to lose a draft.
@@ -553,19 +554,21 @@ func (a *App) saveNow() tea.Cmd {
 		}
 		return a.failed(err)
 	}
-	a.recordState()
-	return a.posted("saved")
+	return tea.Batch(a.recordState(), a.posted("saved"))
 }
 
 // recordState remembers where the cursor is in the current document, so
 // reopening it later picks up here instead of at the end. An unnamed
 // document has no path to key that by, so there is nothing to record.
-func (a *App) recordState() {
+//
+// The file is written off the UI thread, from a copy: a slow or hung disk
+// must not freeze the editor over a cursor position.
+func (a *App) recordState() tea.Cmd {
 	if a.ed.Path == "" {
-		return
+		return nil
 	}
 	a.st.record(a.ed.Path, a.ed.Cursor())
-	a.st.save()
+	return stateWrites.cmd(state{Documents: maps.Clone(a.st.Documents)}.save)
 }
 
 func (a *App) saveTo(path string) tea.Cmd {
@@ -579,8 +582,7 @@ func (a *App) saveTo(path string) tea.Cmd {
 		return a.failed(err)
 	}
 	a.mode = ModeWrite
-	a.recordState()
-	return a.posted("saved")
+	return tea.Batch(a.recordState(), a.posted("saved"))
 }
 
 // failed puts the reason on the bar. A save that goes wrong silently is a
@@ -765,9 +767,9 @@ func (a App) enterSelection(naming bool) (App, tea.Cmd) {
 		return a, a.name.Focus()
 	}
 
-	a.recordState() // remember where this one was left before replacing it
+	record := a.recordState() // remember where this one was left before replacing it
 	if err := a.ed.Load(it.path); err != nil {
-		return a, a.failed(err)
+		return a, tea.Batch(record, a.failed(err))
 	}
 	if cur, ok := a.st.cursorFor(it.path); ok {
 		a.ed.SetCursor(cur)
@@ -775,10 +777,10 @@ func (a App) enterSelection(naming bool) (App, tea.Cmd) {
 	if conf, ok := recoveryConfirm(a.ed); ok {
 		a.confirm = conf
 		a.mode = ModeConfirm
-		return a, nil
+		return a, record
 	}
 	a.mode = ModeWrite
-	return a, nil
+	return a, record
 }
 
 // commitName saves under the typed name, asking before it writes over
@@ -856,8 +858,7 @@ func (a App) keyConflict(msg tea.KeyMsg) (App, tea.Cmd) {
 		if err := a.ed.ForceSave(); err != nil {
 			return a, a.failed(err)
 		}
-		a.recordState()
-		return a, a.posted("saved")
+		return a, tea.Batch(a.recordState(), a.posted("saved"))
 	case "s":
 		a.mode = ModeWrite
 		return a, a.saveAsDialog()
@@ -948,8 +949,7 @@ func (a App) keyHelp(msg tea.KeyMsg) (App, tea.Cmd) {
 func (a App) cycleTheme(delta int) (App, tea.Cmd) {
 	a.cfg.Theme = cycleTheme(a.cfg.Theme, delta)
 	applyTheme(a.cfg.Theme)
-	a.cfg.save()
-	return a, a.posted("theme: " + a.cfg.Theme)
+	return a, tea.Batch(a.cfg.saveCmd(), a.posted("theme: "+a.cfg.Theme))
 }
 
 func (a App) keyClosePanel(msg tea.KeyMsg) (App, tea.Cmd) {
@@ -996,7 +996,9 @@ func (a App) keyStats(msg tea.KeyMsg) (App, tea.Cmd) {
 				case docGoalField:
 					a.cfg.DocGoal = n
 				}
-				a.cfg.save()
+				a.goalInput.Blur()
+				a.editingGoal = noGoalField
+				return a, a.cfg.saveCmd()
 			}
 			a.goalInput.Blur()
 			a.editingGoal = noGoalField
