@@ -182,35 +182,20 @@ func (e *Editor) Load(path string) error {
 	return err
 }
 
-// refreshLoadedStat remembers the on-disk state Save compares against. The
-// zero time stands for "did not exist" — a file that does not exist either
-// side of that comparison is not a conflict, but one that exists on only one
-// side is.
-func (e *Editor) refreshLoadedStat() {
-	info, err := os.Stat(e.Path)
+// changedOnDisk reports whether the file at path differs from what was last
+// loaded or saved there: modTime, size and sum, with the zero time standing
+// for "did not exist". A different mtime or size settles it; when both match,
+// the content is compared, since either can be kept while it changes.
+func changedOnDisk(path string, modTime time.Time, size int64, sum [32]byte) bool {
+	info, err := os.Stat(path)
 	if err != nil {
-		e.loadedModTime = time.Time{}
-		return
+		return !modTime.IsZero()
 	}
-	e.loadedModTime, e.loadedSize = info.ModTime(), info.Size()
-	if b, err := os.ReadFile(e.Path); err == nil {
-		e.loadedSum = sha256.Sum256(b)
-	}
-}
-
-// externalChange reports whether the file has changed on disk since it was
-// last loaded or saved. A different mtime or size settles it; when both
-// match, the content is compared, since either can be kept while it changes.
-func (e *Editor) externalChange() bool {
-	info, err := os.Stat(e.Path)
-	if err != nil {
-		return !e.loadedModTime.IsZero()
-	}
-	if !info.ModTime().Equal(e.loadedModTime) || info.Size() != e.loadedSize {
+	if !info.ModTime().Equal(modTime) || info.Size() != size {
 		return true
 	}
-	b, err := os.ReadFile(e.Path)
-	return err != nil || sha256.Sum256(b) != e.loadedSum
+	b, err := os.ReadFile(path)
+	return err != nil || sha256.Sum256(b) != sum
 }
 
 // normalizeLineEndings converts CRLF (and a stray lone CR) to LF for the
@@ -233,7 +218,7 @@ func (e *Editor) Save() error {
 	if e.Path == "" {
 		return ErrNoPath
 	}
-	return e.writeFile(true)
+	return e.save(e.Path, false)
 }
 
 // ForceSave writes the document regardless of what changed on disk — the
@@ -242,44 +227,126 @@ func (e *Editor) ForceSave() error {
 	if e.Path == "" {
 		return ErrNoPath
 	}
-	return e.writeFile(false)
+	return e.save(e.Path, true)
 }
 
-// writeFile writes the document to Path. checkExternal refuses with
-// ErrExternalChange if the file changed on disk, both before writing and
-// again just before the rename, so a change that lands while the temp file
-// is written and synced is not overwritten either.
-func (e *Editor) writeFile(checkExternal bool) error {
-	var unchanged func() error
-	if checkExternal {
-		unchanged = func() error {
-			if e.externalChange() {
-				return ErrExternalChange
-			}
-			return nil
-		}
-		if err := unchanged(); err != nil {
-			return err
-		}
-	}
+// save is PrepareSave, WriteSave and FinishSave in one go, blocking.
+func (e *Editor) save(path string, force bool) error {
+	old, err := e.FinishSave(WriteSave(e.PrepareSave(path, force)))
+	RemoveSwaps(old)
+	return err
+}
 
+// Saving is one save, from PrepareSave through WriteSave to FinishSave. It
+// holds its own copy of everything the write needs, so WriteSave can run off
+// the UI thread while the user goes on typing.
+type Saving struct {
+	Path     string
+	prevPath string // the document's name when the save began
+	text     string
+	check    bool // refuse with ErrExternalChange if the file changed on disk
+	seq      int  // the undo position being saved
+	edits    int  // Edits() when the save began
+	err      error
+
+	// What the file looked like when last loaded or saved, before the write,
+	// and after it.
+	modTime time.Time
+	size    int64
+	sum     [32]byte
+}
+
+// PrepareSave copies what saving the document as path needs. force skips the
+// ErrExternalChange check, as the "overwrite anyway" choice does. Naming a
+// different file skips it too: that was confirmed at the dialog (overwriting
+// an existing file there asks first). Naming the file already open is just a
+// save though, and keeps the check: accepting the prefilled name must not
+// write over a change made on disk. Which of the two path is, WriteSave finds
+// out, since telling takes a look at the disk.
+func (e *Editor) PrepareSave(path string, force bool) Saving {
 	// Whatever is still mid-burst has to become part of the undo history
 	// before saved is recorded against it, or undoing those same keystrokes
 	// later would look like a return to this save rather than a departure
 	// from it.
 	e.CommitPending()
+	s := Saving{
+		Path: path, prevPath: e.Path, text: e.crlfText(),
+		check: !force && e.Path != "",
+		seq:   e.currentSeq(), edits: e.edits,
+		modTime: e.loadedModTime, size: e.loadedSize, sum: e.loadedSum,
+	}
+	if path == "" {
+		s.err = ErrNoPath
+	}
+	return s
+}
 
+// WriteSave writes s to disk. It touches nothing but the disk, so it can run
+// off the UI thread. The external-change check runs before writing and again
+// just before the rename, so a change that lands while the temp file is being
+// written is not lost either.
+func WriteSave(s Saving) Saving {
+	if s.err != nil {
+		return s
+	}
+	var unchanged func() error
+	if s.check && (s.Path == s.prevPath || sameFile(s.Path, s.prevPath)) {
+		s.Path = s.prevPath // the open file under another spelling keeps its name
+		unchanged = func() error {
+			if changedOnDisk(s.Path, s.modTime, s.size, s.sum) {
+				return ErrExternalChange
+			}
+			return nil
+		}
+		if s.err = unchanged(); s.err != nil {
+			return s
+		}
+	}
 	// An existing file keeps its exact mode. A new one is created 0666 and
 	// left to the umask, the way any other program would create it.
-	perm, exists := fileMode(e.Path)
-	if err := atomicWrite(e.Path, e.crlfText(), perm, exists, unchanged); err != nil {
-		return err
+	perm, exists := fileMode(s.Path)
+	if s.err = atomicWrite(s.Path, s.text, perm, exists, unchanged); s.err != nil {
+		return s
 	}
-	e.saved = e.currentSeq()
-	e.Modified = false
-	e.refreshLoadedStat()
-	e.RemoveSwap() // a real save needs no recovery next time
-	return nil
+	s.sum = sha256.Sum256([]byte(s.text))
+	s.modTime, s.size = time.Time{}, 0
+	if info, err := os.Stat(s.Path); err == nil {
+		s.modTime, s.size = info.ModTime(), info.Size()
+	}
+	return s
+}
+
+// FinishSave takes in a save WriteSave did, with no disk access of its own
+// but the lock. The name only sticks if the write succeeded, so a failed
+// save leaves the document exactly as it was. Text typed while the write was
+// running stays unsaved, and its autosave stays with it. The autosaves the
+// save made stale it returns, for the caller to remove with RemoveSwaps off
+// the UI thread.
+func (e *Editor) FinishSave(s Saving) (staleSwaps []string, err error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	previousSwap := e.swapPath()
+	e.Path = s.Path
+	if s.Path != s.prevPath {
+		e.lock()
+	}
+	e.saved = s.seq
+	e.Modified = e.edits != s.edits
+	e.loadedModTime, e.loadedSize, e.loadedSum = s.modTime, s.size, s.sum
+	// The old name's autosaved copy, or the unnamed one's, is of text that now
+	// lives under the new name; left behind, it would be offered for recovery.
+	if previousSwap != e.swapPath() {
+		staleSwaps = append(staleSwaps, previousSwap)
+	}
+	if e.recoveredSwap != "" {
+		staleSwaps = append(staleSwaps, e.recoveredSwap)
+		e.recoveredSwap = ""
+	}
+	if !e.Modified {
+		staleSwaps = append(staleSwaps, e.swapPath()) // a real save needs no recovery next time
+	}
+	return staleSwaps, nil
 }
 
 // fileMode is path's current permission bits, or 0666 (for the umask to trim)
@@ -409,32 +476,9 @@ func syncDir(dir string) {
 	d.Sync()
 }
 
-// SaveAs names the document and saves it. The name only sticks if the write
-// succeeded, so a failed save leaves the document exactly as it was.
-//
-// Naming a different file skips the ErrExternalChange check: that is a
-// deliberate choice already confirmed at the dialog (overwriting an existing
-// file there asks first). Naming the file that is already open is just a save
-// though, so it goes through Save and its check: accepting the prefilled name
-// in the dialog must not write over a change made on disk.
-func (e *Editor) SaveAs(path string) error {
-	if e.Path != "" && sameFile(path, e.Path) {
-		return e.Save()
-	}
-	previous, previousSwap := e.Path, e.swapPath()
-	e.Path = path
-	if err := e.writeFile(false); err != nil {
-		e.Path = previous
-		return err
-	}
-	// The old name's autosaved copy, or the unnamed one's, is of text that now
-	// lives under the new name; left behind, it would be offered for recovery.
-	if previousSwap != e.swapPath() {
-		removeSwapAt(previousSwap)
-	}
-	e.lock()
-	return nil
-}
+// SaveAs names the document and saves it; see PrepareSave for when it checks
+// for a change on disk.
+func (e *Editor) SaveAs(path string) error { return e.save(path, false) }
 
 // sameFile reports whether a and b name the same file: the same inode when
 // both exist (so a link or another spelling of the path counts), the same
@@ -709,11 +753,12 @@ func pendingAt(sp, docPath string) (string, bool) {
 // after rather than left to misreport an external change on the next save.
 func (e *Editor) RecoverSwap(content string) {
 	crlf := e.crlf // the document's own line endings; the swap was normalised
+	modTime, size, sum := e.loadedModTime, e.loadedSize, e.loadedSum
 	e.SetText(content)
 	e.crlf = crlf
 	e.Modified = true
 	e.saved = unsaved // no undo depth is the recovered text's, only a real save
-	e.refreshLoadedStat()
+	e.loadedModTime, e.loadedSize, e.loadedSum = modTime, size, sum
 	e.recoveredSwap, e.offeredSwap = e.offeredSwap, ""
 }
 
