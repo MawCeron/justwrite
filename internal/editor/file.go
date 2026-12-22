@@ -90,7 +90,10 @@ func readText(path string) ([]byte, error) {
 func (e *Editor) Load(path string) error {
 	b, err := readText(path)
 	if err == nil || errors.Is(err, fs.ErrNotExist) {
-		e.offeredSwap, e.recoveredSwap = "", "" // they belonged to the last document
+		// The document being replaced had no changes, or they were discarded
+		// to get here, so its autosave goes with it, as on ctrl+n and ctrl+q.
+		e.RemoveSwap()
+		e.offeredSwap, e.recoveredSwap = "", ""
 	}
 	switch {
 	case errors.Is(err, fs.ErrNotExist):

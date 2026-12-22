@@ -1281,45 +1281,6 @@ func TestQuittingRemovesTheSwap(t *testing.T) {
 	}
 }
 
-// Switching to another document is exactly the case autosave exists for —
-// unsaved changes with no save in sight — so the old document's swap has to
-// survive it.
-func TestSwitchingDocumentsKeepsTheOldSwap(t *testing.T) {
-	cfgDir := t.TempDir()
-	userConfigDir = func() (string, error) { return cfgDir, nil }
-
-	dir := t.TempDir()
-	first := filepath.Join(dir, "first.md")
-	second := filepath.Join(dir, "second.md")
-	if err := os.WriteFile(first, []byte("hola"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(second, []byte("adios"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	a, err := NewApp(first)
-	if err != nil {
-		t.Fatalf("NewApp: %v", err)
-	}
-	a = typeRunes(a, " mundo")
-	if err := a.ed.WriteSwap(); err != nil {
-		t.Fatal(err)
-	}
-	swap := filepath.Join(dir, ".first.md.jw.swp")
-
-	a.mode = ModeOpen
-	a.exp.refresh(dir, "second.md")
-	a, _ = a.enterSelection(false)
-
-	if a.ed.Path != second {
-		t.Fatalf("Path = %q, want %q", a.ed.Path, second)
-	}
-	if _, err := os.Stat(swap); err != nil {
-		t.Error("switching documents without saving should not remove the old swap")
-	}
-}
-
 // A row of wide characters used to be laid out by rune count, so 60 CJK
 // characters on a 72-cell page rendered 120 cells wide and the terminal
 // re-wrapped it. Every rendered row has to fit the page, in cells.
@@ -1466,5 +1427,95 @@ func TestUTF16IsRefusedOnEveryOpenPath(t *testing.T) {
 			a, _ = press(a, tea.KeyMsg{Type: tea.KeyEnter})
 			refused(t, a, "recent list")
 		})
+	}
+}
+
+// New document, opening another file and quitting all discard the same way:
+// once the user confirms, the autosave of the edits goes too.
+func TestEveryConfirmedDiscardRemovesTheSwap(t *testing.T) {
+	for name, discard := range map[string]func(t *testing.T, a App, other string) App{
+		"ctrl+n": func(t *testing.T, a App, _ string) App {
+			a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlN})
+			a, _ = press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+			return a
+		},
+		"ctrl+q": func(t *testing.T, a App, _ string) App {
+			a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlQ})
+			a, _ = press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+			return a
+		},
+		"open": func(t *testing.T, a App, other string) App {
+			a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlO})
+			a, _ = press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+			a.exp.refresh(filepath.Dir(other), filepath.Base(other))
+			a, _ = press(a, tea.KeyMsg{Type: tea.KeyEnter})
+			if a.ed.Path != other {
+				t.Fatalf("Path = %q, want %q opened", a.ed.Path, other)
+			}
+			return a
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfgDir := t.TempDir()
+			userConfigDir = func() (string, error) { return cfgDir, nil }
+			dir := t.TempDir()
+			path, other := filepath.Join(dir, "draft.md"), filepath.Join(dir, "otro.md")
+			for _, p := range []string{path, other} {
+				if err := os.WriteFile(p, []byte("hola"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a, err := NewApp(path)
+			if err != nil {
+				t.Fatalf("NewApp: %v", err)
+			}
+			a = typeRunes(a, " mundo")
+			m, _ := a.Update(autosaveTick{})
+			a = m.(App)
+			swap := filepath.Join(dir, ".draft.md.jw.swp")
+			if _, err := os.Stat(swap); err != nil {
+				t.Fatalf("no swap to discard: %v", err)
+			}
+
+			discard(t, a, other)
+
+			if _, err := os.Stat(swap); !os.IsNotExist(err) {
+				t.Errorf("the swap is still there after a confirmed discard")
+			}
+		})
+	}
+}
+
+// Opening a file that turns out to be unreadable replaces nothing, so the
+// current document keeps its edits and its swap.
+func TestAFailedOpenKeepsTheSwap(t *testing.T) {
+	cfgDir := t.TempDir()
+	userConfigDir = func() (string, error) { return cfgDir, nil }
+	dir := t.TempDir()
+	path, bad := filepath.Join(dir, "draft.md"), filepath.Join(dir, "binario.txt")
+	if err := os.WriteFile(path, []byte("hola"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bad, []byte("a\x00b"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a, err := NewApp(path)
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+	a = typeRunes(a, " mundo")
+	m, _ := a.Update(autosaveTick{})
+	a = m.(App)
+
+	a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlO})
+	a, _ = press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	a.exp.refresh(dir, "binario.txt")
+	a, _ = press(a, tea.KeyMsg{Type: tea.KeyEnter})
+
+	if a.ed.Path != path || a.ed.Text() != "hola mundo" {
+		t.Errorf("Path = %q, Text() = %q; want the document untouched", a.ed.Path, a.ed.Text())
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".draft.md.jw.swp")); err != nil {
+		t.Errorf("the swap is gone after a failed open: %v", err)
 	}
 }
