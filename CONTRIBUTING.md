@@ -1,9 +1,9 @@
 # Contributing to justwrite
 
-Issues and pull requests are welcome. justwrite is a personal project, so a
-change that alters how the editor feels for everyone (a new mode, a format it
-renders, a default it changes) is best opened as an issue first, to talk it
-through before any code is written.
+Issues and pull requests are welcome. justwrite is a personal project, so if a
+change would alter how the editor feels for everyone, such as a new mode or a
+different default, open an issue first so we can discuss it before any
+code is written.
 
 ## Building and testing
 
@@ -34,8 +34,8 @@ Most of the tests live there. `internal/ui` is the interface around it.
   `Fixes #N` on the last one.
 - Every commit builds and passes the tests on its own.
 - The message is a short subject in the imperative (`fix: keep the cursor on
-  screen after a paste`), then a body that says what changed and why, not
-  how the code does it.
+  screen after a paste`), then a body that says what changed and why. The
+  diff already shows how.
 - A bug fix comes with a test that fails without it.
 
 ## Screens and demo
