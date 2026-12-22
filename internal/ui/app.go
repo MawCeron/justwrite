@@ -46,8 +46,11 @@ type confirmation struct {
 // recoveryConfirm builds the "recover autosaved changes?" prompt for a
 // document whose swap turned out to be newer than what was just loaded —
 // the same y/n panel any other confirmation uses, not a mode of its own.
-func recoveryConfirm(ed *editor.Editor) (confirmation, bool) {
-	content, ok := ed.PendingSwap()
+//
+// pending is where the swap comes from: ed.PendingSwap searches the disk,
+// ed.OfferFound answers from what ReadDoc already found.
+func recoveryConfirm(ed *editor.Editor, pending func() (string, bool)) (confirmation, bool) {
+	content, ok := pending()
 	if !ok {
 		return confirmation{}, false
 	}
@@ -147,6 +150,7 @@ type App struct {
 	title string // last title handed to the terminal
 
 	warnedShared string // the Shared document the bar last warned about
+	opening      string // the path openFile is reading, until adopt takes it in
 
 	// Autosave bookkeeping, in ticks; see autosave.
 	tickEdits, swapEdits      int // ed.Edits() at the last tick, and at the last swap written
@@ -171,11 +175,11 @@ func NewApp(path string) (App, error) {
 		if cur, ok := st.cursorFor(path); ok {
 			ed.SetCursor(cur)
 		}
-		if c, ok := recoveryConfirm(ed); ok {
+		if c, ok := recoveryConfirm(ed, ed.PendingSwap); ok {
 			conf = c
 			mode = ModeConfirm
 		}
-	} else if c, ok := recoveryConfirm(ed); ok { // an unnamed one, from a crash
+	} else if c, ok := recoveryConfirm(ed, ed.PendingSwap); ok { // an unnamed one, from a crash
 		conf = c
 		mode = ModeConfirm
 	}
@@ -269,6 +273,9 @@ func (a App) update(msg tea.Msg) (App, tea.Cmd) {
 
 	case listed:
 		return a, a.exp.list(msg)
+
+	case opened:
+		return a, a.adopt(msg)
 
 	case recentListed:
 		if a.exp.recent && a.exp.loading { // not left for a directory meanwhile
@@ -681,6 +688,7 @@ func (a App) keyOpen(msg tea.KeyMsg) (App, tea.Cmd) {
 			cmd = a.exp.refresh(a.exp.dir, "")
 		default:
 			a.mode = ModeWrite
+			a.opening = "" // a file still being read is not wanted any more
 		}
 	case "enter":
 		return a.enterSelection(false)
@@ -776,19 +784,56 @@ func (a App) enterSelection(naming bool) (App, tea.Cmd) {
 	}
 
 	record := a.recordState() // remember where this one was left before replacing it
-	if err := a.ed.Load(it.path); err != nil {
-		return a, tea.Batch(record, a.failed(err))
+	return a, tea.Batch(record, a.openFile(it.path, false))
+}
+
+// opened carries a document read off the UI thread back to the update loop.
+type opened struct {
+	doc    editor.Opened
+	reload bool // the conflict's "take the copy on disk", not an open
+	edits  int  // ed.Edits() when it was asked for
+}
+
+// openFile reads path off the UI thread, so a file on a dead mount freezes
+// nothing; the document changes when the result comes back, in adopt. Until
+// then the screen stays as it was, and esc in the dialog calls it off.
+func (a *App) openFile(path string, reload bool) tea.Cmd {
+	a.opening = path
+	edits := a.ed.Edits()
+	return func() tea.Msg { return opened{readDoc(path), reload, edits} }
+}
+
+// readDoc is what openFile reads with, swapped by tests.
+var readDoc = editor.ReadDoc
+
+// adopt takes in a document openFile read, unless it was called off or
+// another was asked for since. Text typed meanwhile, which only a reload
+// leaves room for, is not thrown away under the user: the reload is dropped.
+func (a *App) adopt(o opened) tea.Cmd {
+	if o.doc.Path != a.opening {
+		return nil
 	}
-	if cur, ok := a.st.cursorFor(it.path); ok {
+	a.opening = ""
+	if o.edits != a.ed.Edits() {
+		return a.failed(errors.New("edited while reloading: not reloaded"))
+	}
+	old, err := a.ed.Adopt(o.doc)
+	if err != nil {
+		return a.failed(err)
+	}
+	removeOld := func() tea.Msg { editor.RemoveSwaps(old); return nil } // on the old document's disk
+	if o.reload {
+		return tea.Batch(removeOld, a.posted("reloaded"))
+	}
+	if cur, ok := a.st.cursorFor(o.doc.Path); ok {
 		a.ed.SetCursor(cur)
 	}
-	if conf, ok := recoveryConfirm(a.ed); ok {
+	a.mode = ModeWrite
+	if conf, ok := recoveryConfirm(a.ed, a.ed.OfferFound); ok {
 		a.confirm = conf
 		a.mode = ModeConfirm
-		return a, record
 	}
-	a.mode = ModeWrite
-	return a, record
+	return removeOld
 }
 
 // commitName saves under the typed name, asking before it writes over
@@ -856,11 +901,8 @@ func (a App) keyConflict(msg tea.KeyMsg) (App, tea.Cmd) {
 	switch msg.String() {
 	case "r":
 		a.mode = ModeWrite
-		if err := a.ed.Load(a.ed.Path); err != nil {
-			return a, a.failed(err)
-		}
-		a.ed.RemoveSwap() // the edits it held were just discarded
-		return a, a.posted("reloaded")
+		// The swap of the edits it throws away goes with the old document's.
+		return a, a.openFile(a.ed.Path, true)
 	case "o":
 		a.mode = ModeWrite
 		if err := a.ed.ForceSave(); err != nil {

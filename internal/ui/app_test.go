@@ -459,7 +459,7 @@ func TestConflictReloadTakesTheDiskVersion(t *testing.T) {
 	a = typeRunes(a, " editado")
 	a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlS})
 
-	a, _ = press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	a = deliver(press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}}))
 
 	if a.mode != ModeWrite {
 		t.Errorf("mode = %v, want ModeWrite", a.mode)
@@ -899,7 +899,7 @@ func TestSwitchingDocumentsRestoresAndRecordsCursor(t *testing.T) {
 
 	a.mode = ModeOpen
 	refreshNow(&a.exp, dir, "second.md")
-	a, _ = a.enterSelection(false)
+	a = deliver(a.enterSelection(false))
 
 	if got := a.ed.Path; got != second {
 		t.Fatalf("Path = %q, want %q", got, second)
@@ -914,7 +914,7 @@ func TestSwitchingDocumentsRestoresAndRecordsCursor(t *testing.T) {
 	// Switch back: second.md was never recorded (still open), first.md was.
 	a.mode = ModeOpen
 	refreshNow(&a.exp, dir, "first.md")
-	a, _ = a.enterSelection(false)
+	a = deliver(a.enterSelection(false))
 
 	if got := a.ed.Cursor(); got != 4 {
 		t.Errorf("Cursor() = %d, want 4 (restored on returning to first.md)", got)
@@ -959,7 +959,7 @@ func TestCtrlRTogglesRecentFilesInTheOpenDialog(t *testing.T) {
 		t.Fatalf("first entry = %+v, want newer.md (most recently opened)", it)
 	}
 
-	a, _ = press(a, tea.KeyMsg{Type: tea.KeyEnter})
+	a = deliver(press(a, tea.KeyMsg{Type: tea.KeyEnter}))
 
 	if a.ed.Path != newer {
 		t.Fatalf("Path = %q, want %q", a.ed.Path, newer)
@@ -1390,7 +1390,7 @@ func TestConflictReloadRemovesTheSwap(t *testing.T) {
 	}
 	a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlS})
 
-	a, _ = press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	a = deliver(press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}}))
 
 	swap := filepath.Join(filepath.Dir(path), ".nota.md.jw.swp")
 	if _, err := os.Stat(swap); err == nil {
@@ -1431,7 +1431,7 @@ func TestUTF16IsRefusedOnEveryOpenPath(t *testing.T) {
 			a.ed.SetText("lo de antes")
 			a.mode = ModeOpen
 			refreshNow(&a.exp, dir, "utf16.txt")
-			a, _ = press(a, tea.KeyMsg{Type: tea.KeyEnter})
+			a = deliver(press(a, tea.KeyMsg{Type: tea.KeyEnter}))
 			refused(t, a, "open dialog")
 
 			a = testApp(t)
@@ -1439,7 +1439,7 @@ func TestUTF16IsRefusedOnEveryOpenPath(t *testing.T) {
 			a.st.Documents = map[string]docState{path: {Opened: time.Now()}}
 			a.mode = ModeOpen
 			a.exp.refreshRecent(recentEntries(a.st))
-			a, _ = press(a, tea.KeyMsg{Type: tea.KeyEnter})
+			a = deliver(press(a, tea.KeyMsg{Type: tea.KeyEnter}))
 			refused(t, a, "recent list")
 		})
 	}
@@ -1463,7 +1463,7 @@ func TestEveryConfirmedDiscardRemovesTheSwap(t *testing.T) {
 			a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlO})
 			a, _ = press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
 			refreshNow(&a.exp, filepath.Dir(other), filepath.Base(other))
-			a, _ = press(a, tea.KeyMsg{Type: tea.KeyEnter})
+			a = deliver(press(a, tea.KeyMsg{Type: tea.KeyEnter}))
 			if a.ed.Path != other {
 				t.Fatalf("Path = %q, want %q opened", a.ed.Path, other)
 			}
@@ -1669,21 +1669,22 @@ func TestAHungDirectoryKeepsTheDialogResponsive(t *testing.T) {
 	}
 }
 
-// deliver runs cmd and hands every message it yields, batches unpacked, to
-// Update, the way the program would.
+// deliver runs cmd the way the program would and hands Update what the
+// disk reads in it report, batches unpacked, then what those return in turn.
+// Other messages are dropped: a status-clearing tick would erase what the
+// test is about to look at.
 func deliver(a App, cmd tea.Cmd) App {
 	if cmd == nil {
 		return a
 	}
 	switch msg := cmd().(type) {
-	case nil:
 	case tea.BatchMsg:
 		for _, c := range msg {
 			a = deliver(a, c)
 		}
-	default:
-		m, _ := a.Update(msg)
-		a = m.(App)
+	case listed, recentListed, sniffed, opened:
+		m, next := a.Update(msg)
+		a = deliver(m.(App), next)
 	}
 	return a
 }
@@ -1708,5 +1709,60 @@ func TestTheRecentListIsCheckedOffTheUIThread(t *testing.T) {
 	a = deliver(a, cmd)
 	if got := names(&a.exp); len(got) != 1 || got[0] != doc {
 		t.Errorf("recent list = %v, want [%s]", got, doc)
+	}
+}
+
+// A file whose read never returns leaves the editor working, and esc calls
+// the open off: when the read does return, nothing changes.
+func TestAHungFileKeepsTheEditorResponsive(t *testing.T) {
+	release := make(chan struct{})
+	readDoc = func(p string) editor.Opened { <-release; return editor.ReadDoc(p) }
+	defer func() { readDoc = editor.ReadDoc }()
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "lento.md"), []byte("tarde"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := testApp(t)
+	a.ed.SetText("lo de antes")
+	a.ed.Modified = false
+	a.mode = ModeOpen
+	refreshNow(&a.exp, dir, "lento.md")
+
+	done := make(chan App)
+	var read tea.Cmd
+	go func() {
+		a, cmd := press(a, tea.KeyMsg{Type: tea.KeyEnter})
+		read = cmd
+		a, _ = press(a, tea.KeyMsg{Type: tea.KeyEsc})
+		done <- a
+	}()
+	select {
+	case a = <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Update blocked on the file read")
+	}
+	close(release)
+	a = deliver(a, read)
+	if a.mode != ModeWrite || a.ed.Text() != "lo de antes" {
+		t.Errorf("mode %v, text %q; want the old document, the open called off", a.mode, a.ed.Text())
+	}
+}
+
+// Text typed while a reload is in flight is not thrown away under the user.
+func TestTypingDuringAReloadKeepsTheText(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nota.md")
+	if err := os.WriteFile(path, []byte("original"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := touchExternally(t, testApp(t), path, "changed elsewhere")
+	a = typeRunes(a, " editado")
+	a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlS})
+	a, reload := press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	a = typeRunes(a, " y más")
+	a = deliver(a, reload)
+
+	if got := a.ed.Text(); got != "original editado y más" || !a.statusErr {
+		t.Errorf("Text() = %q, statusErr = %v; want the typing kept and the reload refused", got, a.statusErr)
 	}
 }
