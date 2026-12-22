@@ -267,6 +267,9 @@ func (a App) update(msg tea.Msg) (App, tea.Cmd) {
 			return a, tea.Tick(cursorBlinkSpeed, func(time.Time) tea.Msg { return msg })
 		}
 
+	case listed:
+		return a, a.exp.list(msg)
+
 	case sniffed:
 		a.exp.markBinary(msg)
 

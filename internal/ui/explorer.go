@@ -39,12 +39,25 @@ type explorer struct {
 	showAll bool
 	recent  bool // showing recentEntries instead of e.dir's contents
 	total   int  // entries before the filter, for the counter
+	loading bool // e.dir is still being read
 }
 
-// refresh reads dir, without opening any file in it, and returns the command
-// that sniffs the files for binary content to hide. focus is the name to put the cursor on, which is how
-// stepping up to the parent lands on the directory you just came out of
-// instead of dumping you at the top of the list.
+// listed carries a directory's contents, read off the UI thread, back to the
+// update loop.
+type listed struct {
+	dir, focus string
+	items      []os.DirEntry
+}
+
+// readDir is what refresh lists a directory with, swapped by tests.
+var readDir = os.ReadDir
+
+// refresh moves the listing to dir and returns the command that reads it: a
+// directory on a slow or dead mount must not freeze the dialog. Until list
+// gets the result only ../ shows, so there is always a way back out. focus is
+// the name to put the cursor on, which is how stepping up to the parent lands
+// on the directory you just came out of instead of dumping you at the top of
+// the list.
 func (e *explorer) refresh(dir, focus string) tea.Cmd {
 	abs, err := filepath.Abs(dir)
 	if err == nil {
@@ -54,12 +67,27 @@ func (e *explorer) refresh(dir, focus string) tea.Cmd {
 	e.all = nil
 	e.filter = ""
 	e.recent = false
-
+	e.loading = true
 	if parent := filepath.Dir(dir); parent != dir {
 		e.all = append(e.all, entry{name: "../", path: parent, isDir: true, isUp: true})
 	}
+	e.apply()
+	e.cursor, e.offset = 0, 0
+	return func() tea.Msg {
+		items, _ := readDir(dir) // an unreadable directory simply lists as empty
+		return listed{dir: dir, focus: focus, items: items}
+	}
+}
 
-	items, _ := os.ReadDir(dir) // an unreadable directory simply lists as empty
+// list fills the listing with a directory read by refresh, unless it has
+// moved on since, and returns the command that sniffs its files for binary
+// content to hide. It reads no file itself.
+func (e *explorer) list(l listed) tea.Cmd {
+	if l.dir != e.dir || e.recent || !e.loading {
+		return nil
+	}
+	e.loading = false
+	dir, items := l.dir, l.items
 	var dirs, files []entry
 	for _, it := range items {
 		p := filepath.Join(dir, it.Name())
@@ -87,7 +115,7 @@ func (e *explorer) refresh(dir, focus string) tea.Cmd {
 	e.all = append(e.all, dirs...)
 	e.all = append(e.all, files...)
 	e.apply()
-	e.focusOn(focus)
+	e.focusOn(l.focus)
 	return e.sniff()
 }
 
@@ -182,6 +210,7 @@ func (e *explorer) markBinary(s sniffed) {
 // by — the order already means something.
 func (e *explorer) refreshRecent(entries []entry) {
 	e.recent = true
+	e.loading = false
 	e.all = entries
 	e.filter = ""
 	e.apply()
@@ -357,6 +386,9 @@ func dirLabel(dir string, room int) string {
 }
 
 func (e *explorer) footer() string {
+	if e.loading {
+		return "reading…"
+	}
 	if e.filter != "" {
 		return fmt.Sprintf("/%s  %d/%d", e.filter, len(e.shown), e.total)
 	}

@@ -75,9 +75,9 @@ func TestDialogsShowControlCharactersAsPictures(t *testing.T) {
 	assertInert(t, "save-as dialog", a.View())
 
 	a.mode = ModeOpen
-	a.exp.refresh(dir+"\x1b]0;x\x07", "") // the directory's own path, in the header
+	refreshNow(&a.exp, dir+"\x1b]0;x\x07", "") // the directory's own path, in the header
 	assertInert(t, "open dialog header", a.View())
-	a.exp.refresh(dir, "")
+	refreshNow(&a.exp, dir, "")
 	assertInert(t, "open dialog listing", a.View())
 	if !strings.Contains(ansi.Strip(a.View()), "a␛]52") {
 		t.Errorf("listing does not show the pictures:\n%s", ansi.Strip(a.View()))

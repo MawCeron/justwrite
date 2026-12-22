@@ -34,7 +34,7 @@ func TestPanelsAreRectanglesThatFit(t *testing.T) {
 				a.mode = mode
 				a.confirm = confirmation{message: "discard changes?"}
 				if mode == ModeOpen || mode == ModeSaveAs {
-					a.exp.refresh(".", "")
+					refreshNow(&a.exp, ".", "")
 					a.name.SetValue("capitulo-01.md")
 				}
 
@@ -65,7 +65,7 @@ func TestTheScreenIsExactlyAsTallAsTheTerminal(t *testing.T) {
 		a := testApp(t)
 		a.mode = mode
 		if mode == ModeOpen {
-			a.exp.refresh(".", "")
+			refreshNow(&a.exp, ".", "")
 		}
 
 		if got := len(strings.Split(a.View(), "\n")); got != a.h {

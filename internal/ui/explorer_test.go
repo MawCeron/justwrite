@@ -44,7 +44,7 @@ func names(e *explorer) []string {
 // what anyone came here to write. Both stay out of the way until asked for.
 func TestNoiseIsHiddenUntilAskedFor(t *testing.T) {
 	var e explorer
-	applySniff(&e, e.refresh(sampleDir(t), ""))
+	applySniff(&e, refreshNow(&e, sampleDir(t), ""))
 
 	got := strings.Join(names(&e), " ")
 	for _, unwanted := range []string{".oculto", "imagen.png"} {
@@ -68,7 +68,7 @@ func TestNoiseIsHiddenUntilAskedFor(t *testing.T) {
 
 func TestDirectoriesComeFirst(t *testing.T) {
 	var e explorer
-	e.refresh(sampleDir(t), "")
+	refreshNow(&e, sampleDir(t), "")
 
 	list := names(&e)
 	if list[0] != "../" || list[1] != "carpeta/" {
@@ -78,7 +78,7 @@ func TestDirectoriesComeFirst(t *testing.T) {
 
 func TestFilteringNarrowsTheListAndCounts(t *testing.T) {
 	var e explorer
-	e.refresh(sampleDir(t), "")
+	refreshNow(&e, sampleDir(t), "")
 	before := e.total
 
 	e.setFilter("alp")
@@ -107,7 +107,7 @@ func TestGoingUpLandsOnTheDirectoryYouLeft(t *testing.T) {
 	}
 
 	var e explorer
-	e.refresh(parent, filepath.Base(child))
+	refreshNow(&e, parent, filepath.Base(child))
 
 	it, ok := e.selected()
 	if !ok || strings.TrimSuffix(it.name, "/") != "carpeta" {
@@ -117,7 +117,7 @@ func TestGoingUpLandsOnTheDirectoryYouLeft(t *testing.T) {
 
 func TestMoveStaysInsideTheList(t *testing.T) {
 	var e explorer
-	e.refresh(sampleDir(t), "")
+	refreshNow(&e, sampleDir(t), "")
 
 	e.move(-5, 10)
 	if e.cursor != 0 {
@@ -229,7 +229,7 @@ func TestSniffResultKeepsTheCursorOnItsEntry(t *testing.T) {
 // listing now on screen.
 func TestSniffResultForAnotherDirectoryIsIgnored(t *testing.T) {
 	var e explorer
-	e.refresh(sampleDir(t), "")
+	refreshNow(&e, sampleDir(t), "")
 	before := len(e.shown)
 
 	e.markBinary(sniffed{dir: "/elsewhere", binary: map[string]bool{filepath.Join(e.dir, "alpha.md"): true}})
@@ -290,7 +290,7 @@ func TestSniffReadsAFewBatchesAtATime(t *testing.T) {
 	}
 
 	var e explorer
-	batch, ok := e.refresh(dir, "")().(tea.BatchMsg)
+	batch, ok := refreshNow(&e, dir, "")().(tea.BatchMsg)
 	if !ok {
 		t.Fatal("refresh did not return a batch of sniffs")
 	}
@@ -307,4 +307,10 @@ func TestSniffReadsAFewBatchesAtATime(t *testing.T) {
 	if seen != files {
 		t.Errorf("%d files sniffed, want %d", seen, files)
 	}
+}
+
+// refreshNow is refresh with its read run on the spot, the way the program
+// runs it and hands back the listed message; it returns the sniff command.
+func refreshNow(e *explorer, dir, focus string) tea.Cmd {
+	return e.list(e.refresh(dir, focus)().(listed))
 }

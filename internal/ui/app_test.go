@@ -580,7 +580,7 @@ func TestSaveAsScrollStaysInsideWhatItDraws(t *testing.T) {
 
 	a := testApp(t)
 	a.mode = ModeSaveAs
-	a.exp.refresh(dir, "")
+	refreshNow(&a.exp, dir, "")
 
 	for range 50 {
 		a.browse(tea.KeyMsg{Type: tea.KeyDown})
@@ -615,7 +615,7 @@ func TestSaveAsOverTheOpenFileAsksNothing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewApp: %v", err)
 	}
-	a.exp.refresh(a.startDir(), "")
+	refreshNow(&a.exp, a.startDir(), "")
 	a.name.SetValue("nota.md")
 
 	a.commitName()
@@ -898,7 +898,7 @@ func TestSwitchingDocumentsRestoresAndRecordsCursor(t *testing.T) {
 	a.ed.SetCursor(4)
 
 	a.mode = ModeOpen
-	a.exp.refresh(dir, "second.md")
+	refreshNow(&a.exp, dir, "second.md")
 	a, _ = a.enterSelection(false)
 
 	if got := a.ed.Path; got != second {
@@ -913,7 +913,7 @@ func TestSwitchingDocumentsRestoresAndRecordsCursor(t *testing.T) {
 
 	// Switch back: second.md was never recorded (still open), first.md was.
 	a.mode = ModeOpen
-	a.exp.refresh(dir, "first.md")
+	refreshNow(&a.exp, dir, "first.md")
 	a, _ = a.enterSelection(false)
 
 	if got := a.ed.Cursor(); got != 4 {
@@ -948,7 +948,7 @@ func TestCtrlRTogglesRecentFilesInTheOpenDialog(t *testing.T) {
 	}
 
 	a.mode = ModeOpen
-	a.exp.refresh(dir, "")
+	refreshNow(&a.exp, dir, "")
 	a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlR})
 
 	if !a.exp.recent {
@@ -969,7 +969,7 @@ func TestCtrlRTogglesRecentFilesInTheOpenDialog(t *testing.T) {
 
 	// A second ctrl+r goes back to browsing the directory.
 	a.mode = ModeOpen
-	a.exp.refresh(dir, "")
+	refreshNow(&a.exp, dir, "")
 	a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlR})
 	a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlR})
 
@@ -983,7 +983,7 @@ func TestCtrlRTogglesRecentFilesInTheOpenDialog(t *testing.T) {
 func TestEscBacksOutOfRecentBeforeClosingTheDialog(t *testing.T) {
 	a := testApp(t)
 	a.mode = ModeOpen
-	a.exp.refresh(t.TempDir(), "")
+	refreshNow(&a.exp, t.TempDir(), "")
 	a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlR})
 
 	a, _ = press(a, tea.KeyMsg{Type: tea.KeyEsc})
@@ -1355,19 +1355,20 @@ func TestPageExpandsTabs(t *testing.T) {
 	}
 }
 
-// Opening the dialog lists the directory straight away and hides the binary
-// files when the sniff command reports back through Update.
+// Opening the dialog lists the directory once its read reports back through
+// Update, and hides the binary files once the sniff does.
 func TestOpenDialogHidesBinariesOnceSniffed(t *testing.T) {
 	a := testApp(t)
 	a.ed.Path = filepath.Join(sampleDir(t), "alpha.md")
 
 	cmd := a.openDialog()
+	next, cmd := a.Update(cmd())
+	a = next.(App)
 	if !strings.Contains(strings.Join(names(&a.exp), " "), "imagen.png") {
 		t.Fatalf("the listing should be up before the sniff runs: %v", names(&a.exp))
 	}
 
-	next, _ := a.Update(cmd())
-	a = next.(App)
+	a = deliver(a, cmd)
 
 	if got := strings.Join(names(&a.exp), " "); strings.Contains(got, "imagen.png") {
 		t.Errorf("imagen.png still listed after the sniff: %s", got)
@@ -1428,7 +1429,7 @@ func TestUTF16IsRefusedOnEveryOpenPath(t *testing.T) {
 			a := testApp(t)
 			a.ed.SetText("lo de antes")
 			a.mode = ModeOpen
-			a.exp.refresh(dir, "utf16.txt")
+			refreshNow(&a.exp, dir, "utf16.txt")
 			a, _ = press(a, tea.KeyMsg{Type: tea.KeyEnter})
 			refused(t, a, "open dialog")
 
@@ -1460,7 +1461,7 @@ func TestEveryConfirmedDiscardRemovesTheSwap(t *testing.T) {
 		"open": func(t *testing.T, a App, other string) App {
 			a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlO})
 			a, _ = press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
-			a.exp.refresh(filepath.Dir(other), filepath.Base(other))
+			refreshNow(&a.exp, filepath.Dir(other), filepath.Base(other))
 			a, _ = press(a, tea.KeyMsg{Type: tea.KeyEnter})
 			if a.ed.Path != other {
 				t.Fatalf("Path = %q, want %q opened", a.ed.Path, other)
@@ -1520,7 +1521,7 @@ func TestAFailedOpenKeepsTheSwap(t *testing.T) {
 
 	a, _ = press(a, tea.KeyMsg{Type: tea.KeyCtrlO})
 	a, _ = press(a, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
-	a.exp.refresh(dir, "binario.txt")
+	refreshNow(&a.exp, dir, "binario.txt")
 	a, _ = press(a, tea.KeyMsg{Type: tea.KeyEnter})
 
 	if a.ed.Path != path || a.ed.Text() != "hola mundo" {
@@ -1635,4 +1636,53 @@ func TestASecondInstanceIsWarned(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, ".draft.md.jw.swp")); err != nil {
 		t.Errorf("the first instance's swap is gone: %v", err)
 	}
+}
+
+// A directory whose read never returns leaves the dialog working: Update
+// returns at once, ../ is there to back out through, and the footer says
+// the read is still going.
+func TestAHungDirectoryKeepsTheDialogResponsive(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	readDir = func(string) ([]os.DirEntry, error) { <-release; return nil, nil }
+	defer func() { readDir = os.ReadDir }()
+
+	a := testApp(t)
+	a.ed.Path = filepath.Join(t.TempDir(), "nota.md")
+	done := make(chan App)
+	go func() {
+		a, _ := press(a, tea.KeyMsg{Type: tea.KeyCtrlO}) // returns the read, not run
+		a, _ = press(a, tea.KeyMsg{Type: tea.KeyDown})
+		done <- a
+	}()
+	select {
+	case a = <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Update blocked on the directory read")
+	}
+	if a.mode != ModeOpen || a.exp.footer() != "reading…" {
+		t.Errorf("mode %v, footer %q; want the open dialog, reading", a.mode, a.exp.footer())
+	}
+	if it, ok := a.exp.selected(); !ok || !it.isUp {
+		t.Errorf("selected %+v, want ../ to back out through", it)
+	}
+}
+
+// deliver runs cmd and hands every message it yields, batches unpacked, to
+// Update, the way the program would.
+func deliver(a App, cmd tea.Cmd) App {
+	if cmd == nil {
+		return a
+	}
+	switch msg := cmd().(type) {
+	case nil:
+	case tea.BatchMsg:
+		for _, c := range msg {
+			a = deliver(a, c)
+		}
+	default:
+		m, _ := a.Update(msg)
+		a = m.(App)
+	}
+	return a
 }

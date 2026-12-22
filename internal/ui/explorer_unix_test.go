@@ -23,7 +23,7 @@ func TestSniffSkipsPipesAndStillHidesBinaries(t *testing.T) {
 
 	var e explorer
 	done := make(chan struct{})
-	go func() { applySniff(&e, e.refresh(dir, "")); close(done) }()
+	go func() { applySniff(&e, refreshNow(&e, dir, "")); close(done) }()
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
