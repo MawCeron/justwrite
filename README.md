@@ -2,8 +2,10 @@
 
 # justwrite
 
-A distraction-free terminal text editor. Black screen, a centered page, and one line at the foot that tells you where you are.
+A terminal editor for prose. A black screen, one centered page, and a single line at the foot that tells you where you are.
 
+[![CI](https://img.shields.io/github/actions/workflow/status/MawCeron/justwrite/ci.yml?branch=main&style=for-the-badge&label=CI)](https://github.com/MawCeron/justwrite/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/MawCeron/justwrite?style=for-the-badge)](https://github.com/MawCeron/justwrite/releases/latest)
 [![License](https://img.shields.io/github/license/MawCeron/justwrite?style=for-the-badge)](https://github.com/MawCeron/justwrite/blob/main/LICENSE)
 ![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?style=for-the-badge&logo=go&logoColor=white)
 ![Bubble Tea](https://img.shields.io/badge/Bubble%20Tea-FF69B4?style=for-the-badge)
@@ -17,15 +19,15 @@ A distraction-free terminal text editor. Black screen, a centered page, and one 
 ## What is this?
 
 A text editor for writing prose, not code. There are no toolbars, no menus, no
-line numbers and no frame around the page — just text, centered, never wider
-than 82 columns because lines longer than that are hard to track back to.
+line numbers and no frame around the page. The text sits centered and never
+runs wider than 82 columns, because longer lines are hard to track back to.
 
 Everything the editor knows about itself lives in a single line at the bottom:
 the version, the document, and the way into the help. Every action is a keyboard
 shortcut; you learn them once and they disappear.
 
 It is one static binary with no cgo and no display server, so it runs anywhere
-you can open a terminal — including a headless writerdeck.
+you can open a terminal, a headless writerdeck included.
 
 ## Install
 
@@ -94,7 +96,7 @@ Naming a file that does not exist yet is how you start one: the name sticks, and
 | `Ctrl+Z` / `Ctrl+Y` | Undo / redo |
 | `Ctrl+A` | Select all |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut / paste |
-| `Ctrl+T` | Stats — words, characters, pages, read time |
+| `Ctrl+T` | Stats: words, characters, pages, read time |
 | `Ctrl+F` | Find. `Enter`/`n` next match, `Shift+N` previous, `Tab` edits the query again, `Esc` closes |
 | `F1` | Help |
 | `?` | About, from inside the help. Anywhere else it types a `?` |
@@ -137,24 +139,24 @@ session, `d` for the whole document; either shows as `current / goal` once set:
 
 ![The open dialog listing a writing directory, directories first](assets/dialog.svg)
 
-`Ctrl+R` swaps the listing for recently opened files, most recent first —
-useful when a draft and a journal live in folders that are nowhere near each
-other:
+`Ctrl+R` swaps the listing for recently opened files, most recent first. It
+helps when a draft and a journal live in folders nowhere near each other:
 
 ![The open dialog showing recently opened files instead of a directory](assets/dialog-recent.svg)
 
 Binary files and dotfiles stay out of the listing by default. Stepping up to the
 parent leaves the cursor on the directory you came out of.
 
-Anything that would throw away unsaved work — quitting, starting a new document,
-opening another file, saving over an existing one — asks first.
+Anything that would throw away unsaved work asks first: quitting, starting a
+new document, opening another file, saving over an existing one. So does
+quitting while a save is still being written.
 
 ![A confirmation panel asking whether to discard changes](assets/confirm.svg)
 
-If the file changed on disk since it was opened — another program, another
-justwrite, a synced folder — `Ctrl+S` stops instead of overwriting it, and
-offers a way out: reload the disk version, overwrite it anyway, or save as a
-different file.
+If the file changed on disk since it was opened (by another program, another
+justwrite or a synced folder), `Ctrl+S` stops instead of overwriting it and
+offers three ways out: reload the disk version, overwrite it anyway, or save as
+a different file.
 
 ![A panel warning that the file changed on disk since it was opened, offering reload, overwrite, or save as](assets/conflict.svg)
 
@@ -162,11 +164,12 @@ different file.
 
 Three, cycled with `←`/`→` from the help panel (`F1`):
 
-- **screen** — the default. Pure ANSI (0-15), so it adopts whatever colour
-  scheme the terminal already has rather than imposing one.
-- **paper** — dark ink on an actual light page, not just recoloured text.
+- `screen`, the default. Pure ANSI (0-15), so it takes on whatever colour
+  scheme the terminal already has.
+- `paper`: dark ink on a light page, with the background painted as well as
+  the text.
   What makes justwrite usable on an e-ink writerdeck or in direct sunlight.
-- **mono** — grayscale ANSI for a terminal with no truecolor, so nothing gets
+- `mono`: grayscale ANSI for a terminal with no truecolor, so nothing gets
   left to termenv's guesswork.
 
 ![The writing page under the paper theme: dark ink on a light background](assets/paper.svg)
@@ -184,56 +187,89 @@ Three, cycled with `←`/`→` from the help panel (`F1`):
 | `draft.md` | Saved, and matching what is on disk |
 | `draft.md*` | Edited since the last save |
 | `saved` | Written to disk just now |
-| a message in red | The save failed, and why. It stays until one succeeds |
+| `still saving` | `Ctrl+S` again before the last save finished; it is not started twice |
+| a message in red | Something went wrong, and why: a save or an autosave failed, or another justwrite has the document open. It stays until the next message |
 
 ## Details worth knowing
 
-**Saving is atomic.** Writes go to a temporary file beside the document and are
-renamed into place, so an interrupted or failed save leaves the previous draft
-intact rather than a half-written file.
+### Saving is atomic
 
-**Unsaved changes survive a crash.** Every few seconds, and only while there
-is something unsaved, justwrite writes a hidden `.name.jw.swp` file beside the
-document — the same atomic write a real save uses. A clean save or a clean
-quit removes it; if it is ever still there and differs from the document the
-next time it opens, justwrite offers to recover it: `y` recovers it, `n` or
-`Esc` leaves it for later, and only `d` deletes it. A document that has no
-name yet autosaves into justwrite's config directory instead, and starting
-justwrite without a file after a crash offers it back and asks for a name.
+Writes go to a temporary file beside the document and are renamed into place, so
+an interrupted or failed save leaves the previous draft intact.
 
-**Saving follows symlinks.** A document opened through a link is written to
-what the link points at, and the link stays.
+### Unsaved changes survive a crash
 
-**Only UTF-8 files open.** Anything else, such as Latin-1 or Windows-1252, is
-refused with the reason instead of being rewritten with replacement characters
-on the next save.
+Once you pause typing for two seconds, or every thirty while you never do,
+justwrite writes a hidden `.name.jw.swp` file beside the document, with the same
+atomic write a real save uses. It writes only when something changed since the
+last copy, which spares the SD card or eMMC of a writerdeck. A clean save or a
+clean quit removes it; if it is ever still there and differs from the document
+the next time it opens, justwrite offers to recover it: `y` recovers it, `n` or
+`Esc` leaves it for later, and only `d` deletes it. A document that has no name
+yet autosaves into justwrite's config directory instead, and starting justwrite
+without a file after a crash offers it back and asks for a name.
 
-**Line endings are preserved.** A file that uses CRLF keeps using CRLF;
-everything else is saved as LF. A file that mixes both is saved as CRLF.
+### One document, one justwrite
 
-**The clipboard travels.** Copying works over SSH and inside tmux, with no
-display server. For tmux, add `set -g set-clipboard on`. Text pasted in from
-elsewhere lands as a single undo step.
+If another justwrite already has the document open, the status bar says so. That
+second copy keeps no autosave of its own, so it never overwrites or deletes the
+first one's.
 
-**Colours are optional.** `NO_COLOR` is honoured, and the layout carries the
-meaning on its own.
+### A slow disk never freezes the page
 
-**Settings live in a config file, not environment variables.** The stats
-panel's session and document goals, and the active theme, are kept at the
-OS's usual config location (e.g. `~/.config/justwrite/config` on Linux) and
-written only from inside the app — there is nothing to edit by hand.
+Saving, opening, reloading and listing a directory happen in the background, so
+a network share or a USB stick that stops answering does not take the editor
+with it. Text you type while a save is running stays marked as unsaved, with its
+own autosave.
 
-**Reopening a document remembers where you left it.** The cursor position
-for every file justwrite has opened lives in a separate state file next to
-config, capped at the 50 most recent.
+### Saving follows symlinks
+
+A document opened through a link is written to what the link points at, and the
+link stays.
+
+### Only UTF-8 files open
+
+Anything else, such as Latin-1 or Windows-1252, is refused with the reason
+instead of being rewritten with replacement characters on the next save.
+
+### Line endings are preserved
+
+A file that uses CRLF keeps using CRLF; everything else is saved as LF. A file
+that mixes both is saved as CRLF.
+
+### The clipboard travels
+
+Copying works over SSH and inside tmux, with no display server. For tmux, add
+`set -g set-clipboard on`. Text pasted in from elsewhere lands as a single undo
+step.
+
+### Colours are optional
+
+`NO_COLOR` is honoured, and the layout carries the meaning on its own.
+
+### Settings live in a config file
+
+There are no environment variables. The stats panel's session and document
+goals, and the active theme, are kept at the OS's usual config location (e.g.
+`~/.config/justwrite/config` on Linux) and written only from inside the app, so
+there is nothing to edit by hand.
+
+### Reopening a document remembers where you left it
+
+The cursor position for every file justwrite has opened lives in a separate
+state file next to config, capped at the 50 most recent. Both files are private
+to you (`0600`) and written atomically, like a document.
 
 ## Project structure
 
 ```
 justwrite/
+├── assets/        README screens, and the scripts that generate them
 ├── internal/
 │   ├── editor/    the document: buffer, selection, undo, wrapping, files
 │   └── ui/        Bubble Tea model, status bar, overlays, file dialogs
+├── CHANGELOG.md
+├── CONTRIBUTING.md
 ├── LICENSE
 ├── README.md
 ├── go.mod
@@ -246,19 +282,13 @@ and most of the tests live there.
 
 ## Contributing
 
-Issues and pull requests are welcome. See [CHANGELOG.md](CHANGELOG.md) for
-what has actually shipped.
+Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers
+building, testing and how branches and commits are kept, and
+[CHANGELOG.md](CHANGELOG.md) lists what has actually shipped.
 
-```bash
-go test ./...   # the whole suite
-go vet ./...
-go build .
-```
-
-The screens above are generated, not drawn: `./assets/screens.sh` renders the
-editor's real `View()` output to SVG, so they cannot quietly fall out of date
-with the interface. Rerun it after any change to the UI. The demo at the top
-is real too — see `assets/tapes/` for how it is recorded.
+The screens above are generated: `./assets/screens.sh` renders the editor's
+real `View()` output to SVG, so they stay in step with the interface. The demo
+at the top is a real recording; `assets/tapes/` has the scripts behind it.
 
 ## License
 
