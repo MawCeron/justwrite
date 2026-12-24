@@ -381,7 +381,12 @@ func (e *Editor) crlfText() string {
 func atomicWrite(path, text string, perm os.FileMode, exact bool, ready func() error) error {
 	// Rename replaces whatever is at path, so a symlink would be swapped for a
 	// regular file; write through to what it points at instead.
-	path = followLinks(path)
+	return writeAtomic(followLinks(path), text, perm, exact, ready)
+}
+
+// writeAtomic is atomicWrite without following symlinks: whatever is at path,
+// a link included, is replaced by the rename.
+func writeAtomic(path, text string, perm os.FileMode, exact bool, ready func() error) error {
 	dir := filepath.Dir(path)
 	tmp, err := createTemp(dir, filepath.Base(path), perm)
 	if err != nil {
@@ -542,7 +547,9 @@ func (e *Editor) WriteSwap() error {
 	}
 	// Private whatever the umask or the document's own mode: it is an
 	// unsaved draft, and it sits in a directory others may be able to read.
-	return atomicWrite(sp, encodeSwap(e.crlfText()), 0o600, true, nil)
+	// Not through atomicWrite, which follows links: one planted at the swap's
+	// path is replaced by the rename, never written through.
+	return writeAtomic(sp, encodeSwap(e.crlfText()), 0o600, true, nil)
 }
 
 // swapMagic opens every swap justwrite writes, with the format's version.

@@ -7,6 +7,11 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Autosave replaces a `.name.jw.swp` that is a symlink with a regular file
+  instead of writing the draft to whatever file the link points at.
+
 ## [1.0.3] - 2026-12-22
 
 ### Changed
