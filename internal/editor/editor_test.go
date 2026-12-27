@@ -357,6 +357,43 @@ func TestExtendingKeepsTheAnchor(t *testing.T) {
 	}
 }
 
+func TestWordCountCJK(t *testing.T) {
+	for _, tc := range []struct {
+		text string
+		want int
+	}{
+		{"你好世界", 4},
+		{"你好，世界！", 4},
+		{"Go语言v2", 4},
+		{"「你好」Go's co-op世界", 6},
+		{"中文\t…\u3000日本語", 6},
+		{"かなカナ", 4},
+		{"コーヒー", 4},
+		{"か\u3099く ｶﾞｸ", 4},  // combining and half-width voicing marks
+		{"한글 한글", 4},     // precomposed syllables and their jamo
+		{"𠮷野家\U000E0100", 3}, // supplementary Han and a variation selector
+	} {
+		e := New()
+		e.SetText(tc.text)
+		if got := e.WordCount(); got != tc.want {
+			t.Errorf("WordCount(%q) = %d, want %d", tc.text, got, tc.want)
+		}
+	}
+}
+
+func TestWordCountKeepsWhitespaceFields(t *testing.T) {
+	for _, text := range []string{
+		"", " \n\t\u3000", "don't re-enter", "  ...\t—\n!!!  ",
+		"cafe\u0301\u00a0naïve", "one,two 3.14 C++",
+	} {
+		e := New()
+		e.SetText(text)
+		if got, want := e.WordCount(), len(strings.Fields(text)); got != want {
+			t.Errorf("WordCount(%q) = %d, want %d", text, got, want)
+		}
+	}
+}
+
 func TestStats(t *testing.T) {
 	e := New()
 	e.SetText("uno dos\ntres")
