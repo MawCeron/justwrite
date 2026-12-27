@@ -763,7 +763,70 @@ func lastRuneIndex(hay, needle []rune, from int) (int, bool) {
 
 // ─── Stats ───────────────────────────────────────────────────────────────────
 
-func (e *Editor) WordCount() int { return len(strings.Fields(string(e.buf))) }
+// WordCount keeps whitespace-delimited fields intact unless they contain
+// CJK text. Count each CJK character and each non-CJK run with a
+// letter or number. Attached punctuation adds nothing.
+func (e *Editor) WordCount() int {
+	words, start := 0, 0
+	for i, r := range e.buf {
+		if unicode.IsSpace(r) {
+			words += fieldWords(e.buf[start:i])
+			start = i + 1
+		}
+	}
+	return words + fieldWords(e.buf[start:])
+}
+
+func fieldWords(field []rune) int {
+	if len(field) == 0 {
+		return 0
+	}
+	n, inWord := 0, false
+	for i := 0; i < len(field); i++ {
+		r := field[i]
+		switch {
+		case isHanOrKana(r):
+			n++
+			inWord = false
+		case r >= 0x1100 && unicode.Is(unicode.Hangul, r) && !unicode.IsMark(r):
+			start := i
+			for i+1 < len(field) && unicode.Is(unicode.Hangul, field[i+1]) {
+				i++
+			}
+			n += hangulWords(field[start : i+1])
+			inWord = false
+		case r == '\uff9e' || r == '\uff9f': // Half-width kana voicing marks.
+			continue
+		case !inWord && (unicode.IsLetter(r) || unicode.IsNumber(r)):
+			n++
+			inWord = true
+		}
+	}
+	return max(n, 1) // A field of just punctuation still counts.
+}
+
+func isHanOrKana(r rune) bool {
+	// Fast paths for Latin text and the common Han and kana blocks.
+	switch {
+	case r < 0x2e80:
+		return false
+	case 0x4e00 <= r && r <= 0x9fff, 'ぁ' <= r && r <= 'ゖ', 'ァ' <= r && r <= 'ヺ':
+		return true
+	}
+	// Both widths of the kana long vowel mark have the Common script.
+	return r == 'ー' || r == 'ｰ' ||
+		(unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana) && !unicode.IsMark(r) && !unicode.IsPunct(r))
+}
+
+func hangulWords(run []rune) int {
+	for _, r := range run {
+		if r < '가' || r > '힣' {
+			// Several jamo can form a single syllable.
+			return uniseg.GraphemeClusterCount(string(run))
+		}
+	}
+	return len(run)
+}
 
 // SessionWords is how many words have been added since the document was
 // opened — negative if the session was mostly deleting rather than writing.
