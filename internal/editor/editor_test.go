@@ -216,6 +216,65 @@ func TestVerticalMovementRemembersTheGoalColumn(t *testing.T) {
 	}
 }
 
+func TestMoveUpAtRowEnd(t *testing.T) {
+	for _, c := range []struct {
+		text        string
+		width, want int
+	}{
+		{"aaaaaaaaaa", 5, 4},
+		{"你好世界", 4, 1},
+		{"ae\u0301bc", 2, 1},
+		{"a🇲🇽abc", 3, 1},
+		{"a\tabcd", 4, 1},
+		{"aaaaa\naaaaa", 5, 5},
+	} {
+		t.Run(c.text, func(t *testing.T) {
+			e := New()
+			e.SetText(c.text)
+			lines := e.VisualLines(c.width)
+
+			for i := 1; i <= 2; i++ {
+				e.MoveUp(lines, false)
+				if row := e.CursorVisualLine(lines); row != 0 || e.Cursor() != c.want {
+					t.Errorf("Up %d: row %d, cursor %d, want row 0, cursor %d", i, row, e.Cursor(), c.want)
+				}
+			}
+			e.MoveDown(lines, false)
+			if e.Cursor() != e.Len() {
+				t.Errorf("Down lost the goal column: cursor %d, want %d", e.Cursor(), e.Len())
+			}
+		})
+	}
+}
+
+func TestVerticalMovesAcrossShortWrap(t *testing.T) {
+	e := New()
+	e.SetText("abcde\nab cdefg")
+	lines := e.VisualLines(5) // "abcde", "ab ", "cdefg"
+	e.SetCursor(5)
+
+	e.MoveDown(lines, true)
+	if start, end := selection(t, e); start != 5 || end != 8 {
+		t.Errorf("Down selected %d..%d, want 5..8", start, end)
+	}
+	e.PageDown(lines, 1, true)
+	if start, end := selection(t, e); start != 5 || end != 14 {
+		t.Errorf("PageDown selected %d..%d, want 5..14", start, end)
+	}
+	e.PageUp(lines, 1, true)
+	if start, end := selection(t, e); start != 5 || end != 8 {
+		t.Errorf("PageUp selected %d..%d, want 5..8", start, end)
+	}
+	e.MoveUp(lines, false)
+	if e.Cursor() != 5 {
+		t.Errorf("Up lost the goal column: cursor %d, want 5", e.Cursor())
+	}
+	e.PageDown(lines, 1, false)
+	if e.Cursor() != 8 {
+		t.Errorf("PageDown: cursor %d, want 8", e.Cursor())
+	}
+}
+
 // Any move that is not vertical drops the remembered goal, or the cursor
 // would keep returning to a column the user has since moved away from.
 func TestHorizontalMovementForgetsTheGoalColumn(t *testing.T) {
