@@ -61,6 +61,38 @@ func TestVisualLinesNeverReturnsNothing(t *testing.T) {
 	}
 }
 
+func TestCursorVisualLine(t *testing.T) {
+	for _, c := range []struct {
+		name, text    string
+		width, cursor int
+		row, home     int
+	}{
+		{"soft wrap", "aaaaaaaaaa", 5, 5, 1, 5},
+		{"wrap after a space", "uno dos", 5, 4, 1, 4},
+		{"wide characters", "你好世界", 4, 2, 1, 2},
+		{"end after a character wider than the page", "你", 1, 1, 0, 0},
+		{"before a newline", "aaaaa\nb", 5, 5, 0, 0},
+		{"after a trailing newline", "a\n", 5, 2, 1, 2},
+		{"end of the document", "aaaaaaaaaa", 5, 10, 1, 5},
+		{"empty document", "", 5, 0, 0, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := New()
+			e.SetText(c.text)
+			e.SetCursor(c.cursor)
+			lines := e.VisualLines(c.width)
+
+			if got := e.CursorVisualLine(lines); got != c.row {
+				t.Errorf("CursorVisualLine = %d, want %d", got, c.row)
+			}
+			e.Home(lines, false)
+			if got := e.Cursor(); got != c.home {
+				t.Errorf("Home moved to %d, want %d", got, c.home)
+			}
+		})
+	}
+}
+
 // Fifty numbered lines of equal length, so line k starts at k*7.
 func fiftyLines() *Editor {
 	var lines []string
