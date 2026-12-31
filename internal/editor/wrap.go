@@ -166,11 +166,15 @@ func (e *Editor) wrap(width int) []VisualLine {
 	return lines
 }
 
-// CursorVisualLine reports which row the cursor is on. The cursor may sit at
-// the very end of a row, which is why the range check is inclusive.
+// CursorVisualLine reports which row the cursor is on. At a soft wrap the
+// next row owns the character under the cursor. A newline or the end of
+// the document still belongs to the row that ends there.
 func (e *Editor) CursorVisualLine(vlines []VisualLine) int {
 	for i, vl := range vlines {
 		if e.cursor >= vl.Start && e.cursor <= vl.End {
+			if i+1 < len(vlines) && vlines[i+1].Start == e.cursor && e.cursor < vlines[i+1].End {
+				return i + 1
+			}
 			return i
 		}
 	}

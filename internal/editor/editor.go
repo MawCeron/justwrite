@@ -589,6 +589,11 @@ func (e *Editor) columnIn(vl VisualLine, col int) int {
 		if cells += widths[pos-vl.Start]; cells > col {
 			break
 		}
+		// At a soft wrap the end belongs to the next row. Stay on the
+		// last cluster instead, even when the goal reaches past it.
+		if next == vl.End && next < len(e.buf) && e.buf[next] != '\n' {
+			break
+		}
 		pos = next
 	}
 	return pos
